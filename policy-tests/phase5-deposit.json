@@ -1,0 +1,59 @@
+{
+  "version": "1",
+  "name": "SoEarn deposits: clients cannot fake a deposit or change the treasury",
+  "actors": {
+    "Alice": {
+      "id": "alice1"
+    }
+  },
+  "steps": [
+    {
+      "op": "as",
+      "who": "Alice"
+    },
+    {
+      "op": "set",
+      "path": "deposits/fakesig0000000000000000000000000000000000000000000000000000",
+      "data": {
+        "userId": "alice1",
+        "sig": "fake",
+        "amount": 999000000,
+        "at": 1
+      },
+      "shouldFail": true
+    },
+    {
+      "op": "set",
+      "path": "config/global",
+      "data": {
+        "treasury": "11111111111111111111111111111111",
+        "deposits": true,
+        "version": 1
+      },
+      "shouldFail": true
+    },
+    {
+      "op": "set",
+      "path": "ledger/alice1/items/dep_fake",
+      "data": {
+        "kind": "deposit",
+        "amount": 999000000,
+        "bucket": "available",
+        "label": "USDC deposit",
+        "ref": "",
+        "at": 1
+      },
+      "shouldFail": true
+    },
+    {
+      "op": "set",
+      "path": "cherryLinks/fakecid",
+      "data": {
+        "userId": "alice1",
+        "wallet": "x",
+        "at": 1
+      },
+      "shouldFail": true
+    }
+  ]
+}

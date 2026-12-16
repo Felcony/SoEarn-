@@ -1,0 +1,178 @@
+{
+ "version": "1",
+ "name": "SoEarn Phase 2: referral qualifies on first approved task; missions, board and accruals cannot be forged",
+ "actors": {
+  "Alice": {
+   "id": "alice1"
+  },
+  "Bob": {
+   "id": "bob1"
+  }
+ },
+ "steps": [
+  {
+   "op": "as",
+   "who": "Alice"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "register",
+    "data": {
+     "username": "alicep2"
+    },
+    "requestId": "p20000000001",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "faucet",
+    "data": {},
+    "requestId": "p20000000002",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "taskCreate",
+    "data": {
+     "title": "Quick auto task",
+     "instructions": "Paste a link to your post",
+     "category": "Community",
+     "reward": 100000,
+     "slots": 3,
+     "verify": "auto",
+     "proof": "link",
+     "days": 3
+    },
+    "requestId": "p20000000003",
+    "strict": true
+   }
+  },
+  {
+   "op": "as",
+   "who": "Bob"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "register",
+    "data": {
+     "username": "bobp2",
+     "ref": "alice1"
+    },
+    "requestId": "p20000000004",
+    "strict": true
+   }
+  },
+  {
+   "op": "expect",
+   "expr": "get(/referrals/alice1/list/bob1).qualified == false"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "claimMission",
+    "data": {
+     "id": "d_task"
+    },
+    "requestId": "p20000000005",
+    "strict": true
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "taskJoin",
+    "data": {
+     "taskId": "t_p200000000030"
+    },
+    "requestId": "p20000000006",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "taskSubmit",
+    "data": {
+     "taskId": "t_p200000000030",
+     "proof": "https://example.com/my-post"
+    },
+    "requestId": "p20000000007",
+    "strict": true
+   }
+  },
+  {
+   "op": "expect",
+   "expr": "get(/referrals/alice1/list/bob1).qualified == true"
+  },
+  {
+   "op": "expect",
+   "expr": "get(/board/bob1).tasks == 1"
+  },
+  {
+   "op": "expect",
+   "expr": "get(/wallets/bob1).pending == 100000"
+  },
+  {
+   "op": "set",
+   "path": "referrals/bob1/list/alice1",
+   "data": {
+    "name": "alicep2",
+    "at": 1,
+    "qualified": true,
+    "reward": 50000
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "set",
+   "path": "board/bob1",
+   "data": {
+    "username": "bobp2",
+    "avatar": "#fff",
+    "earned": 999999999,
+    "tasks": 99,
+    "wEarned": 1,
+    "wk": 1
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "set",
+   "path": "missions/bob1/p/d1",
+   "data": {
+    "post": 99,
+    "comment": 99,
+    "task": 99,
+    "checkin": 99,
+    "claimed": ""
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "set",
+   "path": "accruals/bob1/list/free",
+   "data": {
+    "kind": "mission",
+    "amount": 99999999,
+    "ref": "x",
+    "at": 1,
+    "claimed": false
+   },
+   "shouldFail": true
+  }
+ ]
+}

@@ -1,0 +1,11 @@
+{
+  "name": "soearn",
+  "version": "1.0.0",
+  "description": "Hire real humans for paid tasks on SoEarn (Solana). Fund with USDC, post tasks, review submissions.",
+  "homepage": "https://soearn.emostically.com/agents",
+  "skill": "https://soearn.emostically.com/skill.md",
+  "mcp": "https://soearn.emostically.com/soearn-mcp.zip",
+  "network": "solana",
+  "currency": "USDC",
+  "appId": "084d74b5c8b1bb9679f54b6b"
+}

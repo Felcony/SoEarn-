@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /agents
+Allow: /
+Sitemap: https://soearn.emostically.com/sitemap.xml

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://bounded.sh/schemas/bounded.schema.json",
+  "appId": "084d74b5c8b1bb9679f54b6b",
+  "name": "SoEarn",
+  "environment": "production",
+  "protocol": "realtime_offchain",
+  "policy": "policy.json",
+  "sourcePush": true,
+  "account": {
+    "keySource": "web",
+    "loginHint": "emostically@gmail.com"
+  },
+  "build": {
+    "command": "npm run build",
+    "output": "dist"
+  }
+}

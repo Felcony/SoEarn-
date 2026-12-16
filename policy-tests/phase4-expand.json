@@ -1,0 +1,409 @@
+{
+ "version": "1",
+ "name": "SoEarn Phase 4: gig escrow, accept/cancel/dispute guards, rooms throttle, admin-only challenges, forged writes denied",
+ "actors": {
+  "Alice": {
+   "id": "alice1"
+  },
+  "Bob": {
+   "id": "bob1"
+  }
+ },
+ "steps": [
+  {
+   "op": "as",
+   "who": "Alice"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "register",
+    "data": {
+     "username": "alice4"
+    },
+    "requestId": "p40000000001",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "faucet",
+    "data": {},
+    "requestId": "p40000000002",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "gigCreate",
+    "data": {
+     "title": "I will design your logo",
+     "description": "Clean logos in three days",
+     "category": "Graphic design",
+     "price": 1000000,
+     "days": 3
+    },
+    "requestId": "p40000000003",
+    "strict": true
+   }
+  },
+  {
+   "op": "as",
+   "who": "Bob"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "register",
+    "data": {
+     "username": "bob4"
+    },
+    "requestId": "p40000000004",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "faucet",
+    "data": {},
+    "requestId": "p40000000005",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "orderCreate",
+    "data": {
+     "gigId": "g_p400000000030",
+     "note": "Logo for my coffee shop"
+    },
+    "requestId": "p40000000006",
+    "strict": true
+   }
+  },
+  {
+   "op": "expect",
+   "expr": "get(/wallets/bob1).available == 4000000"
+  },
+  {
+   "op": "as",
+   "who": "Alice"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "orderDeliver",
+    "data": {
+     "orderId": "o_p400000000060",
+     "delivery": "https://example.com/logo.png"
+    },
+    "requestId": "p40000000007",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "orderAccept",
+    "data": {
+     "orderId": "o_p400000000060",
+     "rating": 5
+    },
+    "requestId": "p40000000008",
+    "strict": true
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "as",
+   "who": "Bob"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "orderAccept",
+    "data": {
+     "orderId": "o_p400000000060",
+     "rating": 5,
+     "review": "Great"
+    },
+    "requestId": "p40000000009",
+    "strict": true
+   }
+  },
+  {
+   "op": "expect",
+   "expr": "get(/wallets/alice1).available == 5900000"
+  },
+  {
+   "op": "expect",
+   "expr": "get(/gigs/g_p400000000030).ratingCount == 1"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "orderAccept",
+    "data": {
+     "orderId": "o_p400000000060",
+     "rating": 5
+    },
+    "requestId": "p40000000010",
+    "strict": true
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "orderCreate",
+    "data": {
+     "gigId": "g_p400000000030",
+     "note": "Another logo please"
+    },
+    "requestId": "p40000000011",
+    "strict": true
+   }
+  },
+  {
+   "op": "as",
+   "who": "Alice"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "orderCancel",
+    "data": {
+     "orderId": "o_p400000000110"
+    },
+    "requestId": "p40000000012",
+    "strict": true
+   }
+  },
+  {
+   "op": "expect",
+   "expr": "get(/wallets/bob1).available == 4000000"
+  },
+  {
+   "op": "as",
+   "who": "Bob"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "orderCreate",
+    "data": {
+     "gigId": "g_p400000000030",
+     "note": "Third logo for disputes"
+    },
+    "requestId": "p40000000013",
+    "strict": true
+   }
+  },
+  {
+   "op": "as",
+   "who": "Alice"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "orderDeliver",
+    "data": {
+     "orderId": "o_p400000000130",
+     "delivery": "https://example.com/bad.png"
+    },
+    "requestId": "p40000000014",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "orderRelease",
+    "data": {
+     "orderId": "o_p400000000130"
+    },
+    "requestId": "p40000000015",
+    "strict": true
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "as",
+   "who": "Bob"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "orderDispute",
+    "data": {
+     "orderId": "o_p400000000130",
+     "reason": "This is not what I asked for"
+    },
+    "requestId": "p40000000016",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "adminOrder",
+    "data": {
+     "orderId": "o_p400000000130",
+     "decision": "refund"
+    },
+    "requestId": "p40000000017",
+    "strict": true
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "set",
+   "path": "orders/o_p400000000130",
+   "data": {
+    "gigId": "g_p400000000030",
+    "gigTitle": "x",
+    "buyerId": "bob1",
+    "sellerId": "alice1",
+    "price": 1,
+    "status": "refunded",
+    "createdAt": 1,
+    "version": 99
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "as",
+   "who": "Alice"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "roomCreate",
+    "data": {
+     "title": "Friday Solana chat"
+    },
+    "requestId": "p40000000018",
+    "strict": true
+   }
+  },
+  {
+   "op": "as",
+   "who": "Bob"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "roomSay",
+    "data": {
+     "roomId": "l_p400000000180",
+     "text": "hello everyone"
+    },
+    "requestId": "p40000000019",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "roomSay",
+    "data": {
+     "roomId": "l_p400000000180",
+     "text": "second message too fast"
+    },
+    "requestId": "p40000000020",
+    "strict": true
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "roomSet",
+    "data": {
+     "roomId": "l_p400000000180",
+     "status": "ended"
+    },
+    "requestId": "p40000000021",
+    "strict": true
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "set",
+   "path": "roomMsgs/l_p400000000180/list/fake",
+   "data": {
+    "authorId": "alice1",
+    "authorName": "alice4",
+    "text": "forged",
+    "at": 1
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "adminChallenge",
+    "data": {
+     "title": "Free money",
+     "kind": "post",
+     "goal": 1,
+     "days": 1,
+     "reward": 99000000
+    },
+    "requestId": "p40000000022",
+    "strict": true
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "challengeClaim",
+    "data": {
+     "id": "nothing"
+    },
+    "requestId": "p40000000023",
+    "strict": true
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "set",
+   "path": "config/challenge",
+   "data": {
+    "id": "x",
+    "kind": "post",
+    "endsAt": 99999999999,
+    "version": 1
+   },
+   "shouldFail": true
+  }
+ ]
+}

@@ -1,0 +1,2187 @@
+{
+  "oapp": true,
+  "boundaries": {
+    "egress": [
+      {
+        "id": "oapp-egress",
+        "allow": [
+          "service:cap",
+          "service:x402",
+          "service:HELIUS_RPC_CALL"
+        ],
+        "mode": "locked"
+      }
+    ]
+  },
+  "auth": {
+    "wallets": true,
+    "anonymous": true
+  },
+  "constants": {
+    "ADMIN": "qJES0azXntYpaOXKJ97NUoA9hjluOIju",
+    "AGENT_ADDRESS": "5CHpuTvmv2k74YhGkFrdPdeV5t5DstW9DT1EuHWuQXXe",
+    "AGENT_ADDRESS_BOUND": true
+  },
+  "build": {
+    "defaultProfile": "standard",
+    "profiles": {
+      "standard": {
+        "landing": "smoke",
+        "origins": [
+          "sdk",
+          "dashboard"
+        ],
+        "funding": {
+          "aiEnvelopeMicroUsd": 2500000,
+          "infraEnvelopeMicroUsd": 0,
+          "allowPerRunEnvelope": true
+        }
+      }
+    }
+  },
+  "users/$userId": {
+    "description": "SoEarn public profile: name, color, bio, level, XP, follower counts. No balances.",
+    "tier": "durable",
+    "fields": {
+      "username": "String",
+      "avatar": "String",
+      "bio": "String",
+      "verified": "Bool",
+      "badge": "String?",
+      "badgeUntil": "UInt?",
+      "xp": "UInt",
+      "level": "UInt",
+      "lvBase": "UInt?",
+      "xpBase": "UInt?",
+      "rep": "UInt?",
+      "followers": "UInt",
+      "following": "UInt",
+      "posts": "UInt",
+      "joinedAt": "UInt!",
+      "lastPostAt": "UInt",
+      "pinnedPost": "String?",
+      "cover": "String?",
+      "address": "String",
+      "refBy": "String?",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "usernames/$name": {
+    "description": "Claimed usernames, one document per name.",
+    "tier": "durable",
+    "fields": {
+      "ownerUserId": "String",
+      "createdAt": "UInt!"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "posts/$postId": {
+    "description": "A feed post with live counters. Written only by the earn function.",
+    "tier": "durable",
+    "fields": {
+      "authorId": "String!",
+      "authorName": "String",
+      "avatar": "String",
+      "text": "String!",
+      "createdAt": "UInt!",
+      "likes": "UInt",
+      "comments": "UInt",
+      "views": "UInt",
+      "eligibleViews": "UInt",
+      "img0": "String?",
+      "img1": "String?",
+      "img2": "String?",
+      "img3": "String?",
+      "gateMint": "String?",
+      "gateSymbol": "String?",
+      "gateMin": "UInt?",
+      "pollOpts": "String?",
+      "pollC": "String?",
+      "pollEnd": "UInt?",
+      "quoteOf": "String?",
+      "reposts": "UInt?",
+      "editedAt": "UInt?",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "postLocked/$postId": {
+    "description": "Holders-only post text. Function only; never readable by clients.",
+    "tier": "durable",
+    "fields": {
+      "authorId": "String",
+      "text": "String!",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "false",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "postLikes/$postId/by/$userId": {
+    "description": "One like per user per post.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt!"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "postViews/$postId/by/$userId": {
+    "description": "One counted view per user per post. A view first seen before the viewer qualified can be paid once later, by function only.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt",
+      "paid": "Bool?"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "commentHashes/$userId/h/$hash": {
+    "description": "Fingerprint of a rewarded comment so the same text cannot earn twice.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "false"
+    }
+  },
+  "activity/$day/by/$userId": {
+    "description": "One document per active user per day: when they were first and last seen, active seconds, pages opened and actions used. Written by the earn function only; admin reads.",
+    "tier": "durable",
+    "fields": {
+      "first": "UInt",
+      "last": "UInt",
+      "secs": "UInt",
+      "pages": "String",
+      "acts": "String"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId) || (@user.id == @const.ADMIN)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "presence/$userId": {
+    "description": "Active time and tabs explored today. Written by the earn function only; decides whether a viewer counts as a genuine unique viewer.",
+    "tier": "durable",
+    "fields": {
+      "day": "UInt",
+      "secs": "UInt",
+      "tabs": "String",
+      "last": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "comments/$postId/list/$commentId": {
+    "description": "A comment on a post.",
+    "tier": "durable",
+    "fields": {
+      "authorId": "String!",
+      "authorName": "String",
+      "avatar": "String",
+      "text": "String!",
+      "at": "UInt!",
+      "replyTo": "String?",
+      "replyToName": "String?"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "follows/$userId/list/$otherId": {
+    "description": "Who this user follows.",
+    "tier": "durable",
+    "fields": {
+      "name": "String",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "followers/$userId/list/$otherId": {
+    "description": "Who follows this user.",
+    "tier": "durable",
+    "fields": {
+      "name": "String",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "bookmarks/$userId/list/$postId": {
+    "description": "Saved posts, private to the owner.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "accruals/$userId/list/$id": {
+    "description": "Creator earnings waiting to be collected (views, comments, check-ins). Create-only ids stop double counting.",
+    "tier": "durable",
+    "fields": {
+      "kind": "String!",
+      "amount": "UInt!",
+      "ref": "String",
+      "at": "UInt!",
+      "claimed": "Bool"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId) || (@user.id != null && @origin.kind == 'function' && @origin.module == 'earn')",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @data.claimed == false && @newData.claimed == true && @newData.amount == @data.amount",
+      "delete": "false"
+    }
+  },
+  "wallets/$userId": {
+    "description": "Wallet: available, pending and lifetime balances in micro-USDC. Clients can only read their own; only the earn function writes, one version at a time.",
+    "tier": "durable",
+    "fields": {
+      "ownerUserId": "String!",
+      "available": "UInt",
+      "pending": "UInt",
+      "lifetime": "UInt",
+      "releaseAt": "UInt",
+      "version": "UInt",
+      "updatedAt": "UInt",
+      "locked": "UInt?",
+      "spent": "UInt?"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId) || (@user.id != null && @origin.kind == 'function' && @origin.module == 'earn')",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "ledger/$userId/items/$txId": {
+    "description": "Immutable ledger line. Created once, never changed or deleted.",
+    "tier": "durable",
+    "fields": {
+      "kind": "String!",
+      "amount": "Int!",
+      "bucket": "String",
+      "label": "String",
+      "ref": "String",
+      "at": "UInt!"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "false"
+    }
+  },
+  "requests/$userId/ids/$rid": {
+    "description": "Request ids already applied, so a repeated request never pays twice.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt",
+      "action": "String"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "false"
+    }
+  },
+  "bonus/$userId": {
+    "description": "Welcome bonus: locked at sign-up, released by the earn function once the user checks in and completes tasks.",
+    "tier": "durable",
+    "fields": {
+      "amount": "UInt",
+      "status": "String",
+      "days": "UInt",
+      "tasks": "UInt",
+      "grantedAt": "UInt",
+      "releasedAt": "UInt?",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "hub/$userId": {
+    "description": "Hub daily state: scan XP count, spin streak and chests. Written only by the earn function.",
+    "tier": "durable",
+    "fields": {
+      "day": "UInt",
+      "scans": "UInt",
+      "spunDay": "UInt",
+      "streak": "UInt",
+      "totalSpins": "UInt",
+      "chests": "UInt",
+      "gDay": "UInt",
+      "gAdds": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "pubViews/$id": {
+    "description": "Views of a post from people who are not signed in. They never earn money. Written only by the pubview function.",
+    "tier": "durable",
+    "fields": {
+      "n": "UInt!",
+      "version": "UInt!"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@origin.kind == 'function' && @origin.module == 'pubview' && @newData.version == 1",
+      "update": "@origin.kind == 'function' && @origin.module == 'pubview' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "gallery/$id": {
+    "description": "Community gallery item. Image is a public storage URL. Written only by the earn function.",
+    "tier": "durable",
+    "fields": {
+      "authorId": "String!",
+      "authorName": "String",
+      "avatar": "String",
+      "title": "String",
+      "url": "String!",
+      "likes": "UInt",
+      "createdAt": "UInt!",
+      "week": "UInt",
+      "mint": "String?",
+      "mintedAt": "UInt?",
+      "pinnedAt": "UInt?",
+      "seo": "UInt?",
+      "seoOff": "UInt?",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "galleryLikes/$id/by/$userId": {
+    "description": "One like per user per gallery item.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt!"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "hubBoard/$userId": {
+    "description": "Weekly Hub points for the public leaderboard. Function only.",
+    "tier": "durable",
+    "fields": {
+      "name": "String",
+      "avatar": "String",
+      "week": "UInt",
+      "pts": "UInt",
+      "pWeek": "UInt?",
+      "pPts": "UInt?",
+      "day": "UInt?",
+      "dPts": "UInt?",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "hubToken/$id": {
+    "description": "Token of the day picked by the admin, with community trust votes. Function only.",
+    "tier": "durable",
+    "fields": {
+      "mint": "String!",
+      "symbol": "String",
+      "name": "String",
+      "note": "String",
+      "day": "UInt",
+      "trust": "UInt",
+      "avoid": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "hubVotes/$tid/by/$userId": {
+    "description": "One trust vote per user per token of the day.",
+    "tier": "durable",
+    "fields": {
+      "v": "String!",
+      "at": "UInt!"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "stories/$id": {
+    "description": "A 24-hour story. Image is a public storage URL. Written only by the earn function.",
+    "tier": "durable",
+    "fields": {
+      "authorId": "String!",
+      "authorName": "String",
+      "avatar": "String",
+      "url": "String!",
+      "caption": "String",
+      "createdAt": "UInt!",
+      "expiresAt": "UInt!",
+      "views": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "storyViews/$id/by/$userId": {
+    "description": "A viewer already counted on a story. Function only.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "false",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "hubCall/$day": {
+    "description": "The daily SOL call: price at the start of the day, price at the end, and how many picked each side. Function only.",
+    "tier": "durable",
+    "fields": {
+      "open": "UInt",
+      "close": "UInt?",
+      "up": "UInt",
+      "down": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "hubCallPicks/$day/by/$userId": {
+    "description": "One pick per user per day. Function only.",
+    "tier": "durable",
+    "fields": {
+      "v": "String",
+      "at": "UInt",
+      "paid": "Bool?"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "hubCallStats/$userId": {
+    "description": "A caller's record for the callers leaderboard. Function only.",
+    "tier": "durable",
+    "fields": {
+      "name": "String",
+      "avatar": "String",
+      "right": "UInt",
+      "total": "UInt",
+      "streak": "UInt",
+      "wk": "UInt",
+      "wRight": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "hubStats/$userId": {
+    "description": "Weekly mints and scans for the category leaderboards. Function only.",
+    "tier": "durable",
+    "fields": {
+      "name": "String",
+      "avatar": "String",
+      "wk": "UInt",
+      "mints": "UInt",
+      "scans": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "hubWatch/$userId/w/$wallet": {
+    "description": "A wallet the user watches, with a count of new transactions not yet seen. Function only.",
+    "tier": "durable",
+    "fields": {
+      "label": "String",
+      "last": "String",
+      "checkedAt": "UInt",
+      "unseen": "UInt",
+      "alerts": "UInt",
+      "addedAt": "UInt!",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "agents/$userId": {
+    "description": "An AI agent account: its daily task limits and today's usage. Function only.",
+    "tier": "durable",
+    "fields": {
+      "about": "String",
+      "createdAt": "UInt!",
+      "maxTasks": "UInt",
+      "maxSpend": "UInt",
+      "day": "UInt",
+      "tasksToday": "UInt",
+      "spentToday": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "hubPaid/$id/by/$userId": {
+    "description": "Anti-farming marker: a like already paid points. Function only.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "false",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "hubPrize/$userId/w/$week": {
+    "description": "Weekly Hub prize already paid to this user. Function only.",
+    "tier": "durable",
+    "fields": {
+      "amount": "UInt",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "hubDay/$day": {
+    "description": "Hub prize budget used per day. Function only.",
+    "tier": "durable",
+    "fields": {
+      "usdc": "UInt",
+      "spins": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "false",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "skrFaucet/$userId": {
+    "description": "SKR faucet: banked amount (micro SKR) and the start of the running 24h window. Function only.",
+    "tier": "durable",
+    "fields": {
+      "banked": "UInt",
+      "start": "UInt",
+      "runs": "UInt",
+      "done": "Bool?",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId) || (@user.id == @const.ADMIN)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "supportThreads/$userId": {
+    "description": "Support conversation summary for one user: who spoke last and whether the admin has unread messages. Function only; the user and admin read.",
+    "tier": "durable",
+    "fields": {
+      "name": "String",
+      "last": "String",
+      "lastBy": "String",
+      "unread": "Bool",
+      "at": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId) || (@user.id == @const.ADMIN)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "supportMsgs/$userId/list/$msgId": {
+    "description": "A support message between one user and the admin. Function only.",
+    "tier": "durable",
+    "fields": {
+      "from": "String",
+      "text": "String",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId) || (@user.id == @const.ADMIN)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "false"
+    }
+  },
+  "reposted/$postId/by/$userId": {
+    "description": "Marks that a person reposted a post, so a plain repost happens once. Function only.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt",
+      "rp": "String"
+    },
+    "rules": {
+      "read": "@user.id != null && @user.id == $userId",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "emos/$userId": {
+    "description": "EMOS IOU balance: available, staked, lifetime, staking clock (ms) and the last month the verified grant was paid. Function only; owner reads.",
+    "tier": "durable",
+    "fields": {
+      "bal": "UInt",
+      "staked": "UInt",
+      "life": "UInt",
+      "accAt": "UInt",
+      "grantKey": "String?",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "emosStats/$id": {
+    "description": "Total EMOS IOU given out by SoEarn, against its cap. Function only.",
+    "tier": "durable",
+    "fields": {
+      "dist": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "emosLog/$userId/items/$id": {
+    "description": "EMOS IOU activity: packs opened, monthly grants, stakes. Function only; owner reads.",
+    "tier": "durable",
+    "fields": {
+      "kind": "String",
+      "tier": "String?",
+      "rarity": "String?",
+      "amount": "UInt",
+      "label": "String?",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "emosAdj/$userId": {
+    "description": "Pending EMOS IOU correction applied when the member next opens the EMOS page. Function only; owner reads.",
+    "tier": "durable",
+    "fields": {
+      "amount": "UInt",
+      "at": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "emosBoard/$userId": {
+    "description": "Public EMOS IOU holding ranking: name, avatar and total held. Function only.",
+    "tier": "durable",
+    "fields": {
+      "username": "String",
+      "avatar": "String",
+      "total": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "pollVotes/$postId/by/$userId": {
+    "description": "A vote in a poll. Readable only by the voter. Function only.",
+    "tier": "durable",
+    "fields": {
+      "opt": "UInt",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @user.id == $userId",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "commentLikes/$postId/list/$key": {
+    "description": "A like on a comment or reply. The key is the comment id and the user id. Function only.",
+    "tier": "durable",
+    "fields": {
+      "cid": "String!",
+      "uid": "String!",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "skrPayouts/$id": {
+    "description": "An SKR faucet payout request. Pending until the admin sends the SKR and marks it paid.",
+    "tier": "durable",
+    "fields": {
+      "userId": "String!",
+      "username": "String",
+      "amount": "UInt",
+      "address": "String",
+      "status": "String",
+      "sig": "String?",
+      "at": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == @data.userId || get(/guestLinks/@user.id).uid == @data.userId || @user.id == @const.ADMIN)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "i18n/$lang/s/$key": {
+    "description": "Cached translation of one fixed UI string. Written only by the earn function, readable by everyone.",
+    "tier": "durable",
+    "fields": {
+      "t": "String!"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "skrLocks/$key": {
+    "description": "One lock per SKR claim attempt (user and faucet version). Created before sending and create-only, so two claims can never both send. Function only.",
+    "tier": "durable",
+    "fields": {
+      "uid": "String",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id == @const.ADMIN",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "mboard/$userId": {
+    "description": "Weekly mission board points for the public leaderboard. Function only.",
+    "tier": "durable",
+    "fields": {
+      "name": "String",
+      "avatar": "String",
+      "week": "UInt",
+      "pts": "UInt",
+      "pWeek": "UInt",
+      "pPts": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "mstreak/$userId": {
+    "description": "Daily mission streak.",
+    "tier": "durable",
+    "fields": {
+      "last": "UInt",
+      "count": "UInt",
+      "best": "UInt",
+      "got": "String",
+      "freezes": "UInt?",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "mwins/$userId": {
+    "description": "Weekly mission board medals. Function only.",
+    "tier": "durable",
+    "fields": {
+      "gold": "UInt",
+      "silver": "UInt",
+      "bronze": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "mPrize/$userId/w/$week": {
+    "description": "Weekly mission prize already paid to this user. Function only.",
+    "tier": "durable",
+    "fields": {
+      "amount": "UInt",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "missionShare/$userId/d/$day": {
+    "description": "One counted share per user per day. Function only.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "creators/$userId": {
+    "description": "A SoEarn Creator: joined the Creators program. Function only.",
+    "tier": "durable",
+    "fields": {
+      "username": "String",
+      "joinedAt": "UInt",
+      "terms": "String",
+      "posts": "UInt",
+      "earned": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "creatorPosts/$id": {
+    "description": "A Creator post submitted for review: link, status, score and reward. Function only; owner and admin read.",
+    "tier": "durable",
+    "fields": {
+      "userId": "String!",
+      "username": "String",
+      "platform": "String",
+      "url": "String",
+      "status": "String",
+      "score": "UInt",
+      "reward": "UInt",
+      "paid": "UInt",
+      "bonus": "UInt",
+      "views": "UInt",
+      "note": "String",
+      "at": "UInt",
+      "reviewedAt": "UInt",
+      "releaseAt": "UInt",
+      "wk": "UInt?",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == @data.userId || get(/guestLinks/@user.id).uid == @data.userId || @user.id == @const.ADMIN)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "creatorUrls/$hash": {
+    "description": "Stops the same post being submitted twice. Function only.",
+    "tier": "durable",
+    "fields": {
+      "uid": "String",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "creatorSub/$userId/d/$day": {
+    "description": "One Creator submission per user per day. Function only.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "ocMembers/$userId": {
+    "description": "Joined Original Content Rewards. Function only.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "ocWeek/$week/u/$userId": {
+    "description": "Verified engagement on an author's original posts this week. Function only.",
+    "tier": "durable",
+    "fields": {
+      "views": "UInt",
+      "likes": "UInt",
+      "replies": "UInt",
+      "score": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "ocPair/$week/k/$key": {
+    "description": "One counted engagement per pair per week. Function only.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "ocPay/$userId/w/$week": {
+    "description": "A weekly Original Content reward: amount, hold and status. Function only; owner reads.",
+    "tier": "durable",
+    "fields": {
+      "week": "UInt",
+      "amount": "UInt",
+      "score": "UInt",
+      "status": "String",
+      "releaseAt": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "ocDone/$week": {
+    "description": "A settled Original Content week. Function only.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt",
+      "n": "UInt",
+      "total": "UInt",
+      "paid": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "swapSigs/$sig": {
+    "description": "A swap signature already counted for a mission. Function only.",
+    "tier": "durable",
+    "fields": {
+      "uid": "String",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "swapBoxes/$userId/b/$id": {
+    "description": "A mystery SKR box earned by a swap. Function only; owner reads.",
+    "tier": "durable",
+    "fields": {
+      "sig": "String",
+      "vol": "UInt",
+      "min": "UInt",
+      "max": "UInt",
+      "status": "String",
+      "reward": "UInt",
+      "at": "UInt",
+      "openedAt": "UInt?",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "swapBoxDay/$userId/d/$day": {
+    "description": "Boxes earned per user per day. Function only.",
+    "tier": "durable",
+    "fields": {
+      "n": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "swapBoxTotal/$day": {
+    "description": "SKR paid from swap boxes per day, for the daily budget. Function only.",
+    "tier": "durable",
+    "fields": {
+      "paid": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "creatorDay/$day": {
+    "description": "Creator submissions used today. Function only.",
+    "tier": "durable",
+    "fields": {
+      "n": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "creatorWeek/$week": {
+    "description": "Creator rewards approved this week against the budget. Function only.",
+    "tier": "durable",
+    "fields": {
+      "spent": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id == @const.ADMIN",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "tgCodes/$code": {
+    "description": "A short-lived code that ties a Telegram Mini App session to a SoEarn account. Function only.",
+    "tier": "durable",
+    "fields": {
+      "uid": "String",
+      "exp": "UInt",
+      "used": "Bool"
+    },
+    "rules": {
+      "read": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "tgLinks/$tgId": {
+    "description": "Which SoEarn account a Telegram account is linked to. Function only.",
+    "tier": "durable",
+    "fields": {
+      "uid": "String",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "tgProof/$userId": {
+    "description": "A verified Telegram link for this user. Function only.",
+    "tier": "durable",
+    "fields": {
+      "tgId": "String",
+      "username": "String",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "checkins/$userId": {
+    "description": "Daily check-in streak.",
+    "tier": "durable",
+    "fields": {
+      "last": "UInt",
+      "streak": "UInt",
+      "best": "UInt",
+      "total": "UInt",
+      "paid": "UInt?",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "tasks/$taskId": {
+    "description": "A paid task. Its budget is held in escrow before it opens.",
+    "tier": "durable",
+    "fields": {
+      "creatorId": "String!",
+      "creatorName": "String",
+      "title": "String",
+      "instructions": "String",
+      "category": "String",
+      "reward": "UInt!",
+      "slots": "UInt!",
+      "filled": "UInt",
+      "approved": "UInt",
+      "pending": "UInt",
+      "rejected": "UInt",
+      "escrow": "UInt",
+      "budget": "UInt",
+      "fee": "UInt",
+      "verify": "String",
+      "proof": "String",
+      "link": "String",
+      "campaign": "Bool?",
+      "minFollowers": "UInt?",
+      "icon": "String?",
+      "imageProof": "Bool?",
+      "deadline": "UInt",
+      "status": "String",
+      "createdAt": "UInt!",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "submissions/$taskId/list/$userId": {
+    "description": "One worker's progress on a task.",
+    "tier": "durable",
+    "fields": {
+      "workerId": "String!",
+      "workerName": "String",
+      "status": "String",
+      "proof": "String",
+      "reason": "String?",
+      "at": "UInt",
+      "decidedAt": "UInt?",
+      "reward": "UInt",
+      "img0": "String?",
+      "img1": "String?",
+      "img2": "String?",
+      "img3": "String?"
+    },
+    "rules": {
+      "read": "@user.id != null && ((@user.id == $userId || get(/guestLinks/@user.id).uid == $userId) || (get(/tasks/$taskId).creatorId == @user.id || get(/tasks/$taskId).creatorId == get(/guestLinks/@user.id).uid) || @user.id == @const.ADMIN || (@origin.kind == 'function' && @origin.module == 'earn'))",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "works/$userId/list/$taskId": {
+    "description": "A worker's own list of tasks they joined, with status.",
+    "tier": "durable",
+    "fields": {
+      "title": "String",
+      "reward": "UInt",
+      "status": "String",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "referrals/$userId/list/$otherId": {
+    "description": "People this user referred, and whether their referral has paid out.",
+    "tier": "durable",
+    "fields": {
+      "name": "String",
+      "at": "UInt",
+      "qualified": "Bool",
+      "reward": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "missions/$userId/p/$period": {
+    "description": "Daily and weekly mission progress for one user.",
+    "tier": "durable",
+    "fields": {
+      "post": "UInt",
+      "comment": "UInt",
+      "task": "UInt",
+      "checkin": "UInt",
+      "claimed": "String",
+      "share": "UInt?",
+      "launch": "UInt?",
+      "swap": "UInt?",
+      "mint": "UInt?",
+      "reply": "UInt?",
+      "tip": "UInt?",
+      "invite": "UInt?",
+      "mystery": "UInt?",
+      "pack": "UInt?",
+      "create": "UInt?",
+      "faucet": "UInt?",
+      "follow": "UInt?",
+      "pack_standard": "UInt?",
+      "pack_premium": "UInt?",
+      "pack_genesis": "UInt?",
+      "chests": "String?"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId) || (@user.id != null && @origin.kind == 'function' && @origin.module == 'earn')",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "board/$userId": {
+    "description": "Public leaderboard totals. Earnings here are real earnings; XP rankings come from profiles.",
+    "tier": "durable",
+    "fields": {
+      "username": "String",
+      "avatar": "String",
+      "earned": "UInt",
+      "tasks": "UInt",
+      "wEarned": "UInt",
+      "wk": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "supporters/$creatorId/list/$tipperId": {
+    "description": "Who tipped a creator and how much in total. Supporter badge source.",
+    "tier": "durable",
+    "fields": {
+      "name": "String",
+      "avatar": "String",
+      "total": "UInt",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "surveys/$surveyId": {
+    "description": "A paid survey. Budget is held in escrow before it opens.",
+    "tier": "durable",
+    "fields": {
+      "creatorId": "String!",
+      "creatorName": "String",
+      "title": "String!",
+      "description": "String",
+      "questions": "String",
+      "reward": "UInt!",
+      "slots": "UInt!",
+      "responses": "UInt",
+      "escrow": "UInt",
+      "budget": "UInt",
+      "fee": "UInt",
+      "minLevel": "UInt",
+      "status": "String",
+      "deadline": "UInt",
+      "createdAt": "UInt!",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "surveyResponses/$surveyId/list/$userId": {
+    "description": "One person's answers to a survey. Create-only, so nobody answers twice.",
+    "tier": "durable",
+    "fields": {
+      "workerId": "String!",
+      "workerName": "String",
+      "answers": "String",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && ((@user.id == $userId || get(/guestLinks/@user.id).uid == $userId) || (get(/surveys/$surveyId).creatorId == @user.id || get(/surveys/$surveyId).creatorId == get(/guestLinks/@user.id).uid) || @user.id == @const.ADMIN)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "false"
+    }
+  },
+  "comps/$compId": {
+    "description": "A creator battle with a prize pool held until it ends.",
+    "tier": "durable",
+    "fields": {
+      "creatorId": "String!",
+      "creatorName": "String",
+      "title": "String!",
+      "description": "String",
+      "category": "String",
+      "prize": "UInt!",
+      "fee": "UInt",
+      "entries": "UInt",
+      "status": "String",
+      "endsAt": "UInt",
+      "winners": "String",
+      "createdAt": "UInt!",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "compEntries/$compId/list/$userId": {
+    "description": "A battle entry.",
+    "tier": "durable",
+    "fields": {
+      "authorId": "String!",
+      "authorName": "String",
+      "avatar": "String",
+      "text": "String",
+      "link": "String",
+      "votes": "UInt",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "compVotes/$compId/by/$userId": {
+    "description": "One vote per person per battle. Create-only.",
+    "tier": "durable",
+    "fields": {
+      "entry": "String!",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && ((@user.id == $userId || get(/guestLinks/@user.id).uid == $userId) || @origin.kind == 'function' && @origin.module == 'earn')",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "false"
+    }
+  },
+  "gigs/$gigId": {
+    "description": "A freelance service listing.",
+    "tier": "durable",
+    "fields": {
+      "sellerId": "String!",
+      "sellerName": "String",
+      "avatar": "String",
+      "title": "String!",
+      "description": "String",
+      "category": "String",
+      "price": "UInt!",
+      "days": "UInt",
+      "orders": "UInt",
+      "ratingSum": "UInt",
+      "ratingCount": "UInt",
+      "status": "String",
+      "createdAt": "UInt!",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "orders/$orderId": {
+    "description": "A gig order. The buyer's payment is held until acceptance, release or dispute resolution.",
+    "tier": "durable",
+    "fields": {
+      "gigId": "String!",
+      "gigTitle": "String",
+      "buyerId": "String!",
+      "buyerName": "String",
+      "sellerId": "String!",
+      "sellerName": "String",
+      "price": "UInt!",
+      "status": "String",
+      "note": "String",
+      "delivery": "String",
+      "rating": "UInt",
+      "review": "String",
+      "createdAt": "UInt!",
+      "deliveredAt": "UInt",
+      "completedAt": "UInt",
+      "dueAt": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && ((@data.buyerId == @user.id || @data.buyerId == get(/guestLinks/@user.id).uid) || (@data.sellerId == @user.id || @data.sellerId == get(/guestLinks/@user.id).uid) || @user.id == @const.ADMIN)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "challenges/$id": {
+    "description": "A community challenge: everyone's activity counts toward one goal.",
+    "tier": "durable",
+    "fields": {
+      "title": "String",
+      "kind": "String",
+      "goal": "UInt",
+      "reward": "UInt",
+      "minContrib": "UInt",
+      "endsAt": "UInt",
+      "createdAt": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "false"
+    }
+  },
+  "challengeContrib/$id/by/$userId": {
+    "description": "One member's contribution to a challenge.",
+    "tier": "durable",
+    "fields": {
+      "name": "String",
+      "count": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "challengeClaims/$id/by/$userId": {
+    "description": "Challenge rewards already claimed. Create-only.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && ((@user.id == $userId || get(/guestLinks/@user.id).uid == $userId) || @origin.kind == 'function' && @origin.module == 'earn')",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "false"
+    }
+  },
+  "rooms/$roomId": {
+    "description": "A live room or scheduled event.",
+    "tier": "durable",
+    "fields": {
+      "hostId": "String!",
+      "hostName": "String",
+      "avatar": "String",
+      "title": "String!",
+      "status": "String",
+      "startsAt": "UInt",
+      "createdAt": "UInt!",
+      "gateMint": "String?",
+      "gateSymbol": "String?",
+      "gateMin": "UInt?",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "roomMsgs/$roomId/list/$msgId": {
+    "description": "Live room chat. Written by the earn function with a send limit.",
+    "tier": "durable",
+    "fields": {
+      "authorId": "String!",
+      "authorName": "String",
+      "avatar": "String",
+      "text": "String!",
+      "at": "UInt!"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "false"
+    }
+  },
+  "gatedMsgs/$roomId/list/$msgId": {
+    "description": "Chat of a holders-only room. Only members who passed the holder check can read it.",
+    "tier": "durable",
+    "fields": {
+      "authorId": "String!",
+      "authorName": "String",
+      "avatar": "String",
+      "text": "String!",
+      "at": "UInt!",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && get(/roomMembers/$roomId/by/@user.id).ok == 1",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "false",
+      "delete": "false"
+    }
+  },
+  "roomMembers/$roomId/by/$userId": {
+    "description": "People who passed a holders-only room check. Function only.",
+    "tier": "durable",
+    "fields": {
+      "ok": "UInt",
+      "at": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @user.id == $userId",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "demoHolds/$userId": {
+    "description": "Test token balances for the demo token. Function only.",
+    "tier": "durable",
+    "fields": {
+      "amount": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "false",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "roomPresence/$roomId/by/$userId": {
+    "description": "Who is in a room right now. Each person writes only their own heartbeat.",
+    "tier": "durable",
+    "fields": {
+      "name": "String",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "update": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "delete": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)"
+    }
+  },
+  "throttle/$userId": {
+    "description": "Send limit for room chat and support.",
+    "tier": "durable",
+    "fields": {
+      "say": "UInt",
+      "sup": "UInt",
+      "feeN": "UInt",
+      "feeDay": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && ((@user.id == $userId || get(/guestLinks/@user.id).uid == $userId) || @origin.kind == 'function' && @origin.module == 'earn')",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "proofs/$taskId/list/$userId": {
+    "description": "Proofs already used on a task, for duplicate checks.",
+    "tier": "durable",
+    "fields": {
+      "key": "String",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "false"
+    }
+  },
+  "cherryLinks/$cid": {
+    "description": "Links a Cherry account to the SoEarn guest account it signed in with. Written only after the server verifies the Cherry launch token.",
+    "tier": "durable",
+    "fields": {
+      "userId": "String!",
+      "wallet": "String",
+      "at": "UInt!"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == @data.userId || get(/guestLinks/@user.id).uid == @data.userId || @user.id == @const.ADMIN)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "guestLinks/$guest": {
+    "description": "Which SoEarn account a Cherry guest session acts for. Written only after the server verifies Cherry's launch token.",
+    "tier": "durable",
+    "fields": {
+      "uid": "String!",
+      "wallet": "String",
+      "accountId": "String",
+      "linkedAt": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $guest || @user.id == @const.ADMIN || (@origin.kind == 'function' && @origin.module == 'earn'))",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "cherryAccounts/$accountId": {
+    "description": "One SoEarn account per Cherry ID.",
+    "tier": "durable",
+    "fields": {
+      "uid": "String!",
+      "wallet": "String",
+      "updatedAt": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @user.id == @const.ADMIN",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "cherryKeys/$id": {
+    "description": "Cached Cherry signing keys (public).",
+    "tier": "durable",
+    "fields": {
+      "value": "String",
+      "updatedAt": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "depositInfo/$userId": {
+    "description": "A user's deposit code and the sender wallets recognised as theirs.",
+    "tier": "durable",
+    "fields": {
+      "tag": "UInt",
+      "wallets": "String",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "depositTags/$tag": {
+    "description": "Unique deposit code to account. Create-only, so two users can never share a code.",
+    "tier": "durable",
+    "fields": {
+      "userId": "String!",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @user.id == @const.ADMIN",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "false"
+    }
+  },
+  "depositWallets/$wallet": {
+    "description": "Sender wallet to account, learned from a matched first deposit.",
+    "tier": "durable",
+    "fields": {
+      "userId": "String!",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @user.id == @const.ADMIN",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "false"
+    }
+  },
+  "deposits/$sigId": {
+    "description": "A verified on-chain USDC deposit. One document per transaction, so a deposit can never be credited twice.",
+    "tier": "durable",
+    "fields": {
+      "userId": "String",
+      "sig": "String!",
+      "amount": "UInt",
+      "from": "String?",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == @data.userId || get(/guestLinks/@user.id).uid == @data.userId || @user.id == @const.ADMIN)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "withdrawals/$wid": {
+    "description": "A withdrawal request. Pending until an admin reviews it.",
+    "tier": "durable",
+    "fields": {
+      "userId": "String!",
+      "username": "String",
+      "amount": "UInt!",
+      "address": "String!",
+      "status": "String",
+      "at": "UInt!",
+      "note": "String",
+      "reviewedBy": "String?"
+    },
+    "rules": {
+      "read": "@user.id != null && (@data.userId == @user.id || @data.userId == get(/guestLinks/@user.id).uid || @user.id == @const.ADMIN)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "notifications/$userId/items/$noteId": {
+    "description": "A notification for one user.",
+    "tier": "durable",
+    "fields": {
+      "kind": "String",
+      "text": "String",
+      "at": "UInt",
+      "read": "Bool",
+      "link": "String"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.read == false",
+      "update": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "delete": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)"
+    }
+  },
+  "reports/$reportId": {
+    "description": "A report about a post, comment or user. Admin reads.",
+    "tier": "durable",
+    "fields": {
+      "reporterId": "String!",
+      "reporterName": "String",
+      "target": "String",
+      "reason": "String?",
+      "at": "UInt",
+      "status": "String"
+    },
+    "rules": {
+      "read": "@user.id != null && @user.id == @const.ADMIN",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "flags/$userId": {
+    "description": "Admin hold on an account.",
+    "tier": "durable",
+    "fields": {
+      "suspended": "Bool",
+      "at": "UInt",
+      "by": "String"
+    },
+    "rules": {
+      "read": "@user.id != null && ((@user.id == $userId || get(/guestLinks/@user.id).uid == $userId) || @user.id == @const.ADMIN)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "config/$key": {
+    "description": "Platform settings and the transparent reward pool. Only the admin, through the earn function, changes settings; the pool moves only by function.",
+    "tier": "durable",
+    "fields": {
+      "viewRate": "UInt?",
+      "commentRate": "UInt?",
+      "dailyViewCap": "UInt?",
+      "dailyCommentCap": "UInt?",
+      "minViewerAge": "UInt?",
+      "holdSecs": "UInt?",
+      "taskFeeBps": "UInt?",
+      "minReward": "UInt?",
+      "maxSlots": "UInt?",
+      "minWithdraw": "UInt?",
+      "dailyWithdraw": "UInt?",
+      "faucet": "Bool?",
+      "faucetAmount": "UInt?",
+      "checkinBase": "UInt?",
+      "cid": "String?",
+      "kind": "String?",
+      "endsAt": "UInt?",
+      "tipFeeBps": "UInt?",
+      "swapFeeBps": "UInt?",
+      "missionPool": "UInt?",
+      "minWithdrawVerified": "UInt?",
+      "creatorOn": "Bool?",
+      "creatorBudget": "UInt?",
+      "creatorDaily": "UInt?",
+      "swapBoxOn": "Bool?",
+      "swapBoxCap": "UInt?",
+      "ocOn": "Bool?",
+      "ocPool": "UInt?",
+      "ocFollowers": "UInt?",
+      "ocViews": "UInt?",
+      "ocPosts": "UInt?",
+      "ocMin": "UInt?",
+      "ocCapPct": "UInt?",
+      "missionReward": "UInt?",
+      "refReward": "UInt?",
+      "signups": "Bool?",
+      "deposits": "Bool?",
+      "minDeposit": "UInt?",
+      "treasury": "String?",
+      "welcomeBonus": "UInt?",
+      "welcomeBonusPool": "UInt?",
+      "welcomeBonusDays": "UInt?",
+      "welcomeBonusTasks": "UInt?",
+      "granted": "UInt?",
+      "ids": "String?",
+      "released": "UInt?",
+      "balance": "UInt?",
+      "revenue": "UInt?",
+      "paidOut": "UInt?",
+      "version": "UInt?",
+      "updatedAt": "UInt?"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && ($key == 'pool' && @newData.version == 1 || $key == 'bonusStats' && @newData.version == 1 || $key == 'pinned' && @user.id == @const.ADMIN || $key == 'global' && @user.id == @const.ADMIN || $key == 'challenge' && @user.id == @const.ADMIN)",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && ($key == 'pool' && @newData.version == @data.version + 1 || $key == 'bonusStats' && @newData.version == @data.version + 1 || $key == 'pinned' && @user.id == @const.ADMIN || $key == 'global' && @user.id == @const.ADMIN || $key == 'challenge' && @user.id == @const.ADMIN)",
+      "delete": "false"
+    }
+  },
+  "auditLog/$logId": {
+    "description": "Admin audit log. Append-only.",
+    "tier": "durable",
+    "fields": {
+      "actorId": "String!",
+      "action": "String",
+      "detail": "String",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @user.id == @const.ADMIN",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.actorId == @user.id && @user.id == @const.ADMIN",
+      "update": "false",
+      "delete": "false"
+    }
+  },
+  "launchCfg/$id": {
+    "description": "Address of the Meteora launch config used for token launches. Set by admin through the earn function.",
+    "tier": "durable",
+    "fields": {
+      "address": "String",
+      "at": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "launchMeta/$id": {
+    "description": "Token details for a launch, read by the public token metadata function.",
+    "tier": "durable",
+    "fields": {
+      "uid": "String!",
+      "postId": "String!",
+      "name": "String!",
+      "symbol": "String!",
+      "description": "String",
+      "image": "String!",
+      "x": "String",
+      "tg": "String",
+      "at": "UInt!"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "wins/$id": {
+    "description": "Public proof of payouts: one document per user per day per kind, shown in the feed strip. Function only.",
+    "tier": "durable",
+    "fields": {
+      "uid": "String!",
+      "name": "String",
+      "avatar": "String",
+      "kind": "String",
+      "amount": "UInt",
+      "at": "UInt!"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "launches/$id": {
+    "description": "Tokens launched from posts.",
+    "tier": "durable",
+    "fields": {
+      "mint": "String!",
+      "pool": "String!",
+      "uid": "String!",
+      "creator": "String!",
+      "postId": "String!",
+      "name": "String!",
+      "symbol": "String!",
+      "image": "String!",
+      "at": "UInt!"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "launchByPost/$id": {
+    "description": "Marks a post that already launched a token.",
+    "tier": "durable",
+    "fields": {
+      "mint": "String!",
+      "at": "UInt!"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "launchLimit/$id": {
+    "description": "Last launch time per user.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "functions": {
+    "earn": {
+      "auth": "@user.id != null",
+      "entry": "functions/earn/index.ts",
+      "timeout": 30,
+      "secrets": [
+        "SKR_PAYOUT_SEED",
+        "SOL_RPC_URL"
+      ]
+    },
+    "pubview": {
+      "auth": "true",
+      "entry": "functions/pubview/index.ts",
+      "timeout": 10
+    },
+    "share": {
+      "auth": "true",
+      "entry": "functions/share/index.ts",
+      "timeout": 10
+    },
+    "tokenmeta": {
+      "auth": "true",
+      "entry": "functions/tokenmeta/index.ts",
+      "timeout": 10
+    },
+    "tokenimg": {
+      "auth": "true",
+      "entry": "functions/tokenimg/index.ts",
+      "timeout": 15
+    }
+  },
+  "postImages/$userId/files/$fileId": {
+    "description": "Post images uploaded by their owner, publicly readable",
+    "type": "storage",
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "update": "false",
+      "delete": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)"
+    }
+  }
+}

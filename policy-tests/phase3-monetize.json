@@ -1,0 +1,333 @@
+{
+ "version": "1",
+ "name": "SoEarn Phase 3: tips, survey escrow and duplicate guard, battle guards, campaign eligibility, forged writes denied",
+ "actors": {
+  "Alice": {
+   "id": "alice1"
+  },
+  "Bob": {
+   "id": "bob1"
+  }
+ },
+ "steps": [
+  {
+   "op": "as",
+   "who": "Alice"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "register",
+    "data": {
+     "username": "alice3"
+    },
+    "requestId": "p30000000001",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "faucet",
+    "data": {},
+    "requestId": "p30000000002",
+    "strict": true
+   }
+  },
+  {
+   "op": "as",
+   "who": "Bob"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "register",
+    "data": {
+     "username": "bob3"
+    },
+    "requestId": "p30000000003",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "faucet",
+    "data": {},
+    "requestId": "p30000000004",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "tip",
+    "data": {
+     "userId": "alice1",
+     "amount": 100000
+    },
+    "requestId": "p30000000005",
+    "strict": true
+   }
+  },
+  {
+   "op": "expect",
+   "expr": "get(/wallets/alice1).available == 5100000"
+  },
+  {
+   "op": "expect",
+   "expr": "get(/wallets/bob1).available == 4900000"
+  },
+  {
+   "op": "expect",
+   "expr": "get(/supporters/alice1/list/bob1).total == 100000"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "tip",
+    "data": {
+     "userId": "bob1",
+     "amount": 100000
+    },
+    "requestId": "p30000000013",
+    "strict": true
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "as",
+   "who": "Alice"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "surveyCreate",
+    "data": {
+     "title": "Quick poll",
+     "description": "Tell us",
+     "questions": [
+      {
+       "t": "rating",
+       "q": "How was it?",
+       "opts": []
+      }
+     ],
+     "reward": 100000,
+     "slots": 2,
+     "minLevel": 1,
+     "days": 3
+    },
+    "requestId": "p30000000006",
+    "strict": true
+   }
+  },
+  {
+   "op": "as",
+   "who": "Bob"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "surveyRespond",
+    "data": {
+     "surveyId": "s_p300000000060",
+     "answers": [
+      4
+     ]
+    },
+    "requestId": "p30000000007",
+    "strict": true
+   }
+  },
+  {
+   "op": "expect",
+   "expr": "get(/surveys/s_p300000000060).escrow == 100000"
+  },
+  {
+   "op": "expect",
+   "expr": "get(/wallets/bob1).pending == 100000"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "surveyRespond",
+    "data": {
+     "surveyId": "s_p300000000060",
+     "answers": [
+      5
+     ]
+    },
+    "requestId": "p30000000008",
+    "strict": true
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "as",
+   "who": "Alice"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "surveyRespond",
+    "data": {
+     "surveyId": "s_p300000000060",
+     "answers": [
+      5
+     ]
+    },
+    "requestId": "p30000000009",
+    "strict": true
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "compCreate",
+    "data": {
+     "title": "Meme battle",
+     "description": "Best meme wins the pool",
+     "category": "Meme battle",
+     "prize": 1000000,
+     "days": 1
+    },
+    "requestId": "p30000000010",
+    "strict": true
+   }
+  },
+  {
+   "op": "as",
+   "who": "Bob"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "compEnter",
+    "data": {
+     "compId": "k_p300000000100",
+     "text": "My funny meme entry"
+    },
+    "requestId": "p30000000011",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "compVote",
+    "data": {
+     "compId": "k_p300000000100",
+     "entryId": "bob1"
+    },
+    "requestId": "p30000000014",
+    "strict": true
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "compFinalize",
+    "data": {
+     "compId": "k_p300000000100"
+    },
+    "requestId": "p30000000015",
+    "strict": true
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "as",
+   "who": "Alice"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "taskCreate",
+    "data": {
+     "title": "Promote our brand",
+     "instructions": "Post about us and share the link",
+     "category": "Brand campaign",
+     "campaign": true,
+     "minFollowers": 5,
+     "reward": 200000,
+     "slots": 2,
+     "days": 3
+    },
+    "requestId": "p30000000012",
+    "strict": true
+   }
+  },
+  {
+   "op": "as",
+   "who": "Bob"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "taskJoin",
+    "data": {
+     "taskId": "t_p300000000120"
+    },
+    "requestId": "p30000000016",
+    "strict": true
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "set",
+   "path": "supporters/alice1/list/bob1",
+   "data": {
+    "name": "bob3",
+    "avatar": "#fff",
+    "total": 999999999,
+    "at": 1
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "set",
+   "path": "comps/k_p300000000100",
+   "data": {
+    "creatorId": "bob1",
+    "creatorName": "bob3",
+    "title": "x",
+    "prize": 1,
+    "status": "finished",
+    "winners": "[]",
+    "createdAt": 1,
+    "version": 2
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "set",
+   "path": "surveyResponses/s_p300000000060/list/bob1",
+   "data": {
+    "workerId": "bob1",
+    "workerName": "bob3",
+    "answers": "[1]",
+    "at": 1
+   },
+   "shouldFail": true
+  }
+ ]
+}

@@ -1,0 +1,209 @@
+{
+ "version": "1",
+ "name": "SoEarn Phase 1: escrow, review payout, comment accrual, empty-pool and non-admin guards",
+ "actors": {
+  "Alice": {
+   "id": "alice1"
+  },
+  "Bob": {
+   "id": "bob1"
+  }
+ },
+ "steps": [
+  {
+   "op": "as",
+   "who": "Alice"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "register",
+    "data": {
+     "username": "alicef"
+    },
+    "requestId": "fl0000000001",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "faucet",
+    "data": {},
+    "requestId": "fl0000000002",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "taskCreate",
+    "data": {
+     "title": "Test the app",
+     "instructions": "Open the app and describe it",
+     "category": "App testing",
+     "reward": 100000,
+     "slots": 2,
+     "verify": "manual",
+     "proof": "text",
+     "days": 3
+    },
+    "requestId": "fl0000000003",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "post",
+    "data": {
+     "text": "Hello SoEarn, my first post"
+    },
+    "requestId": "fl0000000004",
+    "strict": true
+   }
+  },
+  {
+   "op": "as",
+   "who": "Bob"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "register",
+    "data": {
+     "username": "bobf"
+    },
+    "requestId": "fl0000000005",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "taskJoin",
+    "data": {
+     "taskId": "t_fl00000000030"
+    },
+    "requestId": "fl0000000006",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "taskSubmit",
+    "data": {
+     "taskId": "t_fl00000000030",
+     "proof": "I opened it and it looks great"
+    },
+    "requestId": "fl0000000007",
+    "strict": true
+   }
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "comment",
+    "data": {
+     "postId": "p_fl00000000040",
+     "text": "This is a meaningful comment on your post"
+    },
+    "requestId": "fl0000000008",
+    "strict": true
+   }
+  },
+  {
+   "op": "as",
+   "who": "Alice"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "taskReview",
+    "data": {
+     "taskId": "t_fl00000000030",
+     "workerId": "bob1",
+     "approve": true
+    },
+    "requestId": "fl0000000009",
+    "strict": true
+   }
+  },
+  {
+   "op": "expect",
+   "expr": "get(/wallets/bob1).available == 100000"
+  },
+  {
+   "op": "expect",
+   "expr": "get(/tasks/t_fl00000000030).escrow == 100000"
+  },
+  {
+   "op": "as",
+   "who": "Bob"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "collect",
+    "data": {},
+    "requestId": "fl0000000010",
+    "strict": true
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "taskJoin",
+    "data": {
+     "taskId": "t_fl00000000030"
+    },
+    "requestId": "fl0000000011",
+    "strict": true
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "as",
+   "who": "Alice"
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "taskJoin",
+    "data": {
+     "taskId": "t_fl00000000030"
+    },
+    "requestId": "fl0000000012",
+    "strict": true
+   },
+   "shouldFail": true
+  },
+  {
+   "op": "invoke",
+   "function": "earn",
+   "args": {
+    "action": "adminFundPool",
+    "data": {
+     "amount": 1
+    },
+    "requestId": "fl0000000013",
+    "strict": true
+   },
+   "shouldFail": true
+  }
+ ]
+}
