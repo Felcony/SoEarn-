@@ -1,3 +1,4 @@
+import { openTx } from "@/components/tx-receipt"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router"
 import { Gift, Check } from "lucide-react"
@@ -79,7 +80,7 @@ export function SwapWin() {
       ) : <div className="text-xs text-muted-foreground">{info.why === "budget" ? "Today's swap box prizes are all claimed. Try again tomorrow." : "Swap $5 or more to earn a mystery SKR box."}</div>}
       <div className="flex flex-wrap justify-center gap-2">
         <Button asChild variant="outline"><Link to="/wallet?swap=1" onClick={close}>Swap again</Link></Button>
-        {info.sig && <Button variant="outline" onClick={() => window.open(`https://solscan.io/tx/${info.sig}`, "_blank")}>View transaction</Button>}
+        {info.sig && <Button variant="outline" onClick={() => openTx(String(info.sig))}>View transaction</Button>}
         <Button onClick={close}>{info.box && won == null ? "Later" : "Done"}</Button>
       </div>
     </div>

@@ -90,6 +90,8 @@ function Picker({ open, onClose, list, onPick }: { open: boolean; onClose: () =>
   )
 }
 
+/** SOL kept back for network fees and the rent of the token accounts a swap may need to create. */
+const SOL_KEEP = 0.0045
 export function Swap({ onClose, buy: preBuy, sell: preSell }: { onClose?: () => void; buy?: Tok; sell?: Tok }) {
   const { address, run } = useApp()
   const [list, setList] = useState<T[]>([])
@@ -157,6 +159,7 @@ export function Swap({ onClose, buy: preBuy, sell: preSell }: { onClose?: () => 
   const buyUsd = buy ? out * buy.price : 0
   const rate = quote && n > 0 && out > 0 ? out / n : 0
   const over = !!sell && n > sell.balance + 1e-12
+  const tooLowSol = !!sell && sell.mint === WSOL && n > 0 && !over && n > sell.balance - SOL_KEEP + 1e-12
 
   const key = (k: string) => {
     setAmt((a) => {
@@ -171,7 +174,7 @@ export function Swap({ onClose, buy: preBuy, sell: preSell }: { onClose?: () => 
   const pct = (p: number) => {
     if (!sell) return
     let v = sell.balance * p
-    if (p === 1 && sell.mint === WSOL) v = Math.max(0, v - 0.01) // keep SOL for fees
+    if (sell.mint === WSOL) v = Math.max(0, Math.min(v, sell.balance - SOL_KEEP)) // keep SOL for fees and token account setup
     setAmt(v > 0 ? String(Math.floor(v * 10 ** Math.min(sell.decimals, 9)) / 10 ** Math.min(sell.decimals, 9)) : "")
   }
   const flip = () => { const s = sell; setSell(buy); setBuy(s); setAmt("") }
@@ -188,8 +191,8 @@ export function Swap({ onClose, buy: preBuy, sell: preSell }: { onClose?: () => 
     } catch (e: any) { toast.error(e?.message || "The swap was not completed. Nothing was changed.") }
     setBusy(false)
   }
-  const label = !address ? "Sign in with a wallet" : busy ? "Waiting for your wallet…" : !(n > 0) ? "Enter an amount" : over ? "Not enough balance" : quoting ? "Getting the best price…" : !quote ? "No route found" : "Swap"
-  const ready = !!address && !busy && n > 0 && !over && !!quote && !quoting
+  const label = !address ? "Sign in with a wallet" : busy ? "Waiting for your wallet…" : !(n > 0) ? "Enter an amount" : over ? "Not enough balance" : tooLowSol ? `Keep ${SOL_KEEP} SOL for fees` : quoting ? "Getting the best price…" : !quote ? "No route found" : "Swap"
+  const ready = !!address && !busy && n > 0 && !over && !tooLowSol && !!quote && !quoting
 
   const pill = (t: T | null, which: "sell" | "buy") => (
     <button onClick={() => setPick(which)} className="flex shrink-0 items-center gap-2 rounded-full bg-secondary py-2.5 pl-2.5 pr-3 text-lg font-semibold active:opacity-80">

@@ -39,9 +39,9 @@ const CREATOR_VIEW_TIERS: [number, number][] = [[50000, 30_000_000], [20000, 15_
 export const DEFAULTS = {
   viewRate: 2000, commentRate: 1000, dailyViewCap: 100, dailyCommentCap: 10, minViewerAge: 60,
   holdSecs: 600, taskFeeBps: 1000, minReward: 100000, maxSlots: 1000,
-  missionReward: 0, missionPool: 1 * USD, refReward: 50000, tipFeeBps: 0, swapFeeBps: 50, minWithdraw: 5 * USD, minWithdrawVerified: 1 * USD, dailyWithdraw: 100 * USD, faucet: true, faucetAmount: 5 * USD, checkinBase: 0, welcomeBonus: 0, welcomeBonusPool: 500 * USD, welcomeBonusDays: 7, welcomeBonusTasks: 3, signups: true, deposits: false, minDeposit: 1 * USD, treasury: "", creatorOn: true, creatorBudget: 20 * USD, creatorDaily: 20,
+  missionReward: 0, missionPool: 1 * USD, missionMin: 1000, refReward: 50000, cbPool: 40 * USD, cbMin: 20, cbWindow: 14, cbPostPts: 5, cbFollowPts: 1, cbInvitePts: 50, cbEmosPer: 10, cbEmosCap: 1000000000, cbPostDay: 5, tipFeeBps: 0, swapFeeBps: 50, minWithdraw: 5 * USD, minWithdrawVerified: 1 * USD, dailyWithdraw: 100 * USD, faucet: true, faucetAmount: 5 * USD, checkinBase: 0, welcomeBonus: 0, welcomeBonusPool: 500 * USD, welcomeBonusDays: 7, welcomeBonusTasks: 3, signups: true, deposits: false, minDeposit: 1 * USD, treasury: "", creatorOn: true, creatorBudget: 20 * USD, creatorDaily: 20,
   swapBoxOn: true, swapBoxCap: 3000 * 1_000_000,
-  ocOn: true, ocPool: 5 * USD, ocFollowers: 25, ocViews: 100, ocPosts: 3, ocMin: 20, ocCapPct: 40,
+  ocOn: true, ocAuto: true, ocPool: 5 * USD, ocFollowers: 25, ocViews: 100, ocPosts: 3, ocMin: 20, ocCapPct: 40,
 }
 type Cfg = typeof DEFAULTS
 
@@ -76,7 +76,7 @@ export function postIssue(text: string): string {
   if (/(.)\1{5,}/.test(plain)) return "Repeated characters do not count as a genuine post."
   return ""
 }
-export const REPLY_RATE = 200 // micro-USDC: $0.0002 per genuine reply
+export const REPLY_RATE = 0 // micro-USDC: $0.0002 per genuine reply
 export const MAX_POSTS_DAY = 15
 export const MAX_VIEWS_PER_PAIR = 3
 export const VIEWER_SECS = 300
@@ -86,7 +86,7 @@ export const feeFor = (total: number, bps: number) => Math.ceil((total * bps) / 
 export const weekOf = (t: number) => Math.floor((dayOf(t) + 3) / 7)
 export const streakNext = (last: number, today: number, streak: number) => (last === today ? streak : last === today - 1 ? streak + 1 : 1)
 
-type Wallet = { ownerUserId: string; available: number; pending: number; lifetime: number; releaseAt: number; version: number; updatedAt: number; locked?: number; spent?: number }
+type Wallet = { ownerUserId: string; available: number; pending: number; lifetime: number; releaseAt: number; version: number; updatedAt: number; locked?: number; spent?: number; hold?: number; holdUntil?: number; hspent?: number }
 type Pool = { balance: number; revenue: number; paidOut: number; version: number; updatedAt: number }
 
 class Session {
@@ -105,6 +105,18 @@ class Session {
     const res = await this.b.get(path, opts)
     const rows = Array.isArray(res) ? res : (res?.data ?? [])
     return rows.map((r: any) => ({ ...unwrap(r), _key: r.id ?? String(r._id ?? "").split("/").pop() }))
+  }
+  async listAll(path: string, pages = 8): Promise<any[]> {
+    const out: any[] = []
+    let cursor: string | undefined
+    for (let i = 0; i < pages; i++) {
+      const res: any = await this.b.get(path, cursor ? { limit: 1000, cursor } : { limit: 1000 })
+      const rows = Array.isArray(res) ? res : (res?.data ?? [])
+      for (const r of rows) out.push({ ...unwrap(r), _key: r.id ?? String(r._id ?? "").split("/").pop() })
+      cursor = Array.isArray(res) ? undefined : (res?.nextCursor ?? undefined)
+      if (!cursor || !rows.length) break
+    }
+    return out
   }
   async readFresh(path: string): Promise<any> { for (let i = this.ops.length - 1; i >= 0; i--) if (this.ops[i].path === path) return this.ops[i].document; return this.read(path) }
   put(path: string, document: Record<string, unknown> | null) { const i = this.ops.findIndex((o) => o.path === path); if (i >= 0) this.ops[i] = { path, document }; else this.ops.push({ path, document }) }
@@ -125,13 +137,14 @@ class Session {
           const k = String(r.kind), a = Number(r.amount) || 0
           if (k === "deposit" && a > 0) dep += a
           else if (a < 0 && k !== "withdraw_hold") out += -a
-          else if (a > 0 && (k === "task_refund" || k === "survey_refund" || k === "comp_refund" || k === "gig_refund")) back += a
+          else if (a > 0 && (k === "task_refund" || k === "survey_refund" || k === "comp_refund" || k === "gig_refund" || k === "duel_refund")) back += a
         }
         const net = Math.max(0, out - back)
         w.locked = Math.min(w.available, Math.max(0, dep - net))
         w.spent = Math.min(dep, net)
       }
     }
+    if ((w.hold ?? 0) > 0 && (w.holdUntil ?? 0) <= this.now) { w.hold = 0; w.hspent = 0; w.holdUntil = 0 }
     this.wallets.set(uid, w)
     return w
   }
@@ -146,16 +159,20 @@ class Session {
       else if (amount < 0 && kind !== "withdraw_hold") {
         const take = Math.min(w.locked ?? 0, -amount)
         if (take > 0) { w.locked = (w.locked ?? 0) - take; if (kind !== "tip_sent" && kind !== "deposit_fix") w.spent = (w.spent ?? 0) + take }
-      } else if (amount > 0 && (kind === "task_refund" || kind === "survey_refund" || kind === "comp_refund" || kind === "gig_refund")) {
+        const rest = -amount - take
+        if (rest > 0 && (w.hold ?? 0) > 0 && kind !== "tip_sent" && kind !== "deposit_fix") { const ht = Math.min(w.hold ?? 0, rest); w.hold = (w.hold ?? 0) - ht; w.hspent = (w.hspent ?? 0) + ht }
+      } else if (amount > 0 && (kind === "task_refund" || kind === "survey_refund" || kind === "comp_refund" || kind === "gig_refund" || kind === "duel_refund")) {
         const back = Math.min(w.spent ?? 0, amount)
         if (back > 0) { w.locked = (w.locked ?? 0) + back; w.spent = (w.spent ?? 0) - back }
+        const hb = (w.hold ?? 0) > 0 ? Math.min(w.hspent ?? 0, amount - back) : 0
+        if (hb > 0) { w.hold = (w.hold ?? 0) + hb; w.hspent = (w.hspent ?? 0) - hb }
       }
     } else {
       if (w.pending + amount < 0) fail("Not enough pending balance.")
       w.pending += amount
       if (amount > 0 && !w.releaseAt) w.releaseAt = this.now + this.cfg.holdSecs
     }
-    if (amount > 0 && kind !== "release" && kind !== "withdraw_refund" && kind !== "task_refund" && kind !== "survey_refund" && kind !== "comp_refund" && kind !== "gig_refund") w.lifetime += amount
+    if (amount > 0 && kind !== "release" && kind !== "withdraw_refund" && kind !== "task_refund" && kind !== "survey_refund" && kind !== "comp_refund" && kind !== "gig_refund" && kind !== "duel_refund") w.lifetime += amount
     this.put(`ledger/${uid}/items/${this.id(kind)}`, { kind, amount, bucket, label, ref, at: this.now })
     if (amount > 0 && (kind === "creator" || kind === "task" || kind === "survey" || kind === "prize" || kind === "gig" || kind === "tip_received" || kind === "bonus")) {
       const b = await this.board(uid)
@@ -184,7 +201,7 @@ class Session {
   flush() {
     for (const [uid, b] of this.boards) this.put(`board/${uid}`, { username: b.username, avatar: b.avatar, earned: b.earned, tasks: b.tasks, wEarned: b.wEarned, wk: b.wk })
     for (const [uid, w] of this.wallets) {
-      this.put(`wallets/${uid}`, { ownerUserId: uid, available: w.available, pending: w.pending, lifetime: w.lifetime, releaseAt: w.releaseAt, version: w.version + 1, updatedAt: this.now, locked: w.locked ?? 0, spent: w.spent ?? 0 })
+      this.put(`wallets/${uid}`, { ownerUserId: uid, available: w.available, pending: w.pending, lifetime: w.lifetime, releaseAt: w.releaseAt, version: w.version + 1, updatedAt: this.now, locked: w.locked ?? 0, spent: w.spent ?? 0, hold: w.hold ?? 0, holdUntil: w.holdUntil ?? 0, hspent: w.hspent ?? 0 })
     }
   }
   note(to: string, kind: string, text: string, link = "") {
@@ -202,8 +219,8 @@ export const MISSIONS: Mission[] = [
   { id: "d_checkin", period: "d", kind: "checkin", target: 1, xp: 5, mult: 1, title: "Check in today" },
   { id: "d_task", period: "d", kind: "task", target: 1, xp: 20, mult: 2, title: "Complete a task" },
   { id: "d_swap", period: "d", kind: "swap", target: 1, xp: 50, mult: 1, title: "Make a swap" },
-  { id: "d_mint", period: "d", kind: "mint", target: 1, xp: 100, mult: 2, title: "Mint a gallery NFT" },
-  { id: "d_launch", period: "d", kind: "launch", target: 1, xp: 200, mult: 3, title: "Launch a token" },
+  { id: "d_mint", period: "d", kind: "mint", target: 1, xp: 1000, mult: 2, title: "Mint a gallery NFT" },
+  { id: "d_launch", period: "d", kind: "launch", target: 1, xp: 2000, mult: 3, title: "Launch a token" },
   { id: "d_pack_standard", period: "d", kind: "pack_standard", target: 1, xp: 500, mult: 2, title: "Open a Standard EMOS IOU pack" },
   { id: "d_pack_premium", period: "d", kind: "pack_premium", target: 1, xp: 1500, mult: 3, title: "Open a Premium EMOS IOU pack" },
   { id: "d_pack_genesis", period: "d", kind: "pack_genesis", target: 1, xp: 4000, mult: 4, title: "Open a Genesis EMOS IOU pack" },
@@ -212,14 +229,19 @@ export const MISSIONS: Mission[] = [
   { id: "d_create", period: "d", kind: "create", target: 1, xp: 150, mult: 2, title: "Create a task" },
   { id: "d_faucet", period: "d", kind: "faucet", target: 1, xp: 30, mult: 1, title: "Activate your SKR faucet" },
   { id: "d_follow", period: "d", kind: "follow", target: 1, xp: 20, mult: 1, title: "Follow a creator" },
+  { id: "d_duelvote", period: "d", kind: "duelvote", target: 1, xp: 200, mult: 1, title: "Vote in a creator duel" },
+  { id: "d_duelplay", period: "d", kind: "duelplay", target: 1, xp: 1000, mult: 2, title: "Create or accept a creator duel" },
+  { id: "d_deposit", period: "d", kind: "deposit", target: 1, xp: 1000, mult: 2, title: "Deposit $1 or more to your wallet" },
   { id: "w_post", period: "w", kind: "post", target: 5, xp: 500, mult: 4, title: "Publish 5 posts this week" },
   { id: "w_task", period: "w", kind: "task", target: 5, xp: 1000, mult: 10, title: "Complete 5 tasks this week" },
   { id: "w_swap", period: "w", kind: "swap", target: 5, xp: 500, mult: 5, title: "Make 5 swaps this week" },
-  { id: "w_mint", period: "w", kind: "mint", target: 5, xp: 750, mult: 6, title: "Mint 5 gallery NFTs this week" },
+  { id: "w_mint", period: "w", kind: "mint", target: 5, xp: 5000, mult: 6, title: "Mint 5 gallery NFTs this week" },
   { id: "w_checkin", period: "w", kind: "checkin", target: 5, xp: 50, mult: 5, title: "Check in 5 days this week" },
   { id: "w_invite", period: "w", kind: "invite", target: 1, xp: 1000, mult: 10, title: "Invite a friend who joins" },
+  { id: "w_duelvote", period: "w", kind: "duelvote", target: 6, xp: 1000, mult: 1, title: "Vote in 6 creator duels this week" },
+  { id: "w_deposit", period: "w", kind: "deposit5", target: 1, xp: 5000, mult: 5, title: "Deposit $5 or more to your wallet this week" },
   { id: "w_tip", period: "w", kind: "tip", target: 1, xp: 100, mult: 4, title: "Tip a creator" },
-  { id: "w_launch", period: "w", kind: "launch", target: 5, xp: 2500, mult: 10, title: "Launch 5 tokens this week" },
+  { id: "w_launch", period: "w", kind: "launch", target: 5, xp: 10000, mult: 10, title: "Launch 5 tokens this week" },
   { id: "w_pack_standard", period: "w", kind: "pack_standard", target: 3, xp: 1000, mult: 6, title: "Open 3 Standard EMOS IOU packs this week" },
   { id: "w_pack_premium", period: "w", kind: "pack_premium", target: 3, xp: 3000, mult: 8, title: "Open 3 Premium EMOS IOU packs this week" },
   { id: "w_pack_genesis", period: "w", kind: "pack_genesis", target: 3, xp: 8000, mult: 10, title: "Open 3 Genesis EMOS IOU packs this week" },
@@ -227,7 +249,7 @@ export const MISSIONS: Mission[] = [
 const periodKey = (p: "d" | "w", now: number) => (p === "d" ? `d${dayOf(now)}` : `w${weekOf(now)}`)
 
 // EMOS IOU: a claim on the future EMOS token, earned by verified members and from packs, staked for SKR.
-export const EMOS_CAP = 30_000_000 // SoEarn's share of the 300M allocation
+export const EMOS_CAP = Number.MAX_SAFE_INTEGER // no cap on SoEarn EMOS IOUs
 export const EMOS_MONTHLY = 100
 export const EMOS_SKR_PER_WEEK = 1000 // micro-SKR per staked EMOS per week: 100 EMOS earns 0.1 SKR in 7 days
 export const EMOS_PACKS: Record<string, { name: string; price: number; min: number; max: number }> = {
@@ -512,6 +534,7 @@ const SOL_ADDR = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
 export const GIG_CATS = ["Graphic design", "Video editing", "Writing", "Translation", "Social media management", "Website testing", "Digital marketing"]
 export const CATEGORIES = ["Brand campaign", "Watch a video", "Website testing", "Product feedback", "Survey", "Community", "Social media", "Research", "App testing", "Content engagement", "Quiz"]
 
+const TZC: Record<string, string> = {"Europe/Andorra":"AD","Asia/Dubai":"AE","Asia/Kabul":"AF","America/Antigua":"AG","America/Anguilla":"AI","Europe/Tirane":"AL","Asia/Yerevan":"AM","Africa/Luanda":"AO","Antarctica/McMurdo":"AQ","Antarctica/Casey":"AQ","Antarctica/Davis":"AQ","Antarctica/DumontDUrville":"AQ","Antarctica/Mawson":"AQ","Antarctica/Palmer":"AQ","Antarctica/Rothera":"AQ","Antarctica/Syowa":"AQ","Antarctica/Troll":"AQ","Antarctica/Vostok":"AQ","America/Argentina/Buenos_Aires":"AR","America/Argentina/Cordoba":"AR","America/Argentina/Salta":"AR","America/Argentina/Jujuy":"AR","America/Argentina/Tucuman":"AR","America/Argentina/Catamarca":"AR","America/Argentina/La_Rioja":"AR","America/Argentina/San_Juan":"AR","America/Argentina/Mendoza":"AR","America/Argentina/San_Luis":"AR","America/Argentina/Rio_Gallegos":"AR","America/Argentina/Ushuaia":"AR","Pacific/Pago_Pago":"AS","Europe/Vienna":"AT","Australia/Lord_Howe":"AU","Antarctica/Macquarie":"AU","Australia/Hobart":"AU","Australia/Melbourne":"AU","Australia/Sydney":"AU","Australia/Broken_Hill":"AU","Australia/Brisbane":"AU","Australia/Lindeman":"AU","Australia/Adelaide":"AU","Australia/Darwin":"AU","Australia/Perth":"AU","Australia/Eucla":"AU","America/Aruba":"AW","Europe/Mariehamn":"AX","Asia/Baku":"AZ","Europe/Sarajevo":"BA","America/Barbados":"BB","Asia/Dhaka":"BD","Europe/Brussels":"BE","Africa/Ouagadougou":"BF","Europe/Sofia":"BG","Asia/Bahrain":"BH","Africa/Bujumbura":"BI","Africa/Porto-Novo":"BJ","America/St_Barthelemy":"BL","Atlantic/Bermuda":"BM","Asia/Brunei":"BN","America/La_Paz":"BO","America/Kralendijk":"BQ","America/Noronha":"BR","America/Belem":"BR","America/Fortaleza":"BR","America/Recife":"BR","America/Araguaina":"BR","America/Maceio":"BR","America/Bahia":"BR","America/Sao_Paulo":"BR","America/Campo_Grande":"BR","America/Cuiaba":"BR","America/Santarem":"BR","America/Porto_Velho":"BR","America/Boa_Vista":"BR","America/Manaus":"BR","America/Eirunepe":"BR","America/Rio_Branco":"BR","America/Nassau":"BS","Asia/Thimphu":"BT","Africa/Gaborone":"BW","Europe/Minsk":"BY","America/Belize":"BZ","America/St_Johns":"CA","America/Halifax":"CA","America/Glace_Bay":"CA","America/Moncton":"CA","America/Goose_Bay":"CA","America/Blanc-Sablon":"CA","America/Toronto":"CA","America/Iqaluit":"CA","America/Atikokan":"CA","America/Winnipeg":"CA","America/Resolute":"CA","America/Rankin_Inlet":"CA","America/Regina":"CA","America/Swift_Current":"CA","America/Edmonton":"CA","America/Cambridge_Bay":"CA","America/Inuvik":"CA","America/Vancouver":"CA","America/Creston":"CA","America/Dawson_Creek":"CA","America/Fort_Nelson":"CA","America/Whitehorse":"CA","America/Dawson":"CA","Indian/Cocos":"CC","Africa/Kinshasa":"CD","Africa/Lubumbashi":"CD","Africa/Bangui":"CF","Africa/Brazzaville":"CG","Europe/Zurich":"CH","Africa/Abidjan":"CI","Pacific/Rarotonga":"CK","America/Santiago":"CL","America/Coyhaique":"CL","America/Punta_Arenas":"CL","Pacific/Easter":"CL","Africa/Douala":"CM","Asia/Shanghai":"CN","Asia/Urumqi":"CN","America/Bogota":"CO","America/Costa_Rica":"CR","America/Havana":"CU","Atlantic/Cape_Verde":"CV","America/Curacao":"CW","Indian/Christmas":"CX","Asia/Nicosia":"CY","Asia/Famagusta":"CY","Europe/Prague":"CZ","Europe/Berlin":"DE","Europe/Busingen":"DE","Africa/Djibouti":"DJ","Europe/Copenhagen":"DK","America/Dominica":"DM","America/Santo_Domingo":"DO","Africa/Algiers":"DZ","America/Guayaquil":"EC","Pacific/Galapagos":"EC","Europe/Tallinn":"EE","Africa/Cairo":"EG","Africa/El_Aaiun":"EH","Africa/Asmara":"ER","Europe/Madrid":"ES","Africa/Ceuta":"ES","Atlantic/Canary":"ES","Africa/Addis_Ababa":"ET","Europe/Helsinki":"FI","Pacific/Fiji":"FJ","Atlantic/Stanley":"FK","Pacific/Chuuk":"FM","Pacific/Pohnpei":"FM","Pacific/Kosrae":"FM","Atlantic/Faroe":"FO","Europe/Paris":"FR","Africa/Libreville":"GA","Europe/London":"GB","America/Grenada":"GD","Asia/Tbilisi":"GE","America/Cayenne":"GF","Europe/Guernsey":"GG","Africa/Accra":"GH","Europe/Gibraltar":"GI","America/Nuuk":"GL","America/Danmarkshavn":"GL","America/Scoresbysund":"GL","America/Thule":"GL","Africa/Banjul":"GM","Africa/Conakry":"GN","America/Guadeloupe":"GP","Africa/Malabo":"GQ","Europe/Athens":"GR","Atlantic/South_Georgia":"GS","America/Guatemala":"GT","Pacific/Guam":"GU","Africa/Bissau":"GW","America/Guyana":"GY","Asia/Hong_Kong":"HK","America/Tegucigalpa":"HN","Europe/Zagreb":"HR","America/Port-au-Prince":"HT","Europe/Budapest":"HU","Asia/Jakarta":"ID","Asia/Pontianak":"ID","Asia/Makassar":"ID","Asia/Jayapura":"ID","Europe/Dublin":"IE","Asia/Jerusalem":"IL","Europe/Isle_of_Man":"IM","Asia/Kolkata":"IN","Indian/Chagos":"IO","Asia/Baghdad":"IQ","Asia/Tehran":"IR","Atlantic/Reykjavik":"IS","Europe/Rome":"IT","Europe/Jersey":"JE","America/Jamaica":"JM","Asia/Amman":"JO","Asia/Tokyo":"JP","Africa/Nairobi":"KE","Asia/Bishkek":"KG","Asia/Phnom_Penh":"KH","Pacific/Tarawa":"KI","Pacific/Kanton":"KI","Pacific/Kiritimati":"KI","Indian/Comoro":"KM","America/St_Kitts":"KN","Asia/Pyongyang":"KP","Asia/Seoul":"KR","Asia/Kuwait":"KW","America/Cayman":"KY","Asia/Almaty":"KZ","Asia/Qyzylorda":"KZ","Asia/Qostanay":"KZ","Asia/Aqtobe":"KZ","Asia/Aqtau":"KZ","Asia/Atyrau":"KZ","Asia/Oral":"KZ","Asia/Vientiane":"LA","Asia/Beirut":"LB","America/St_Lucia":"LC","Europe/Vaduz":"LI","Asia/Colombo":"LK","Africa/Monrovia":"LR","Africa/Maseru":"LS","Europe/Vilnius":"LT","Europe/Luxembourg":"LU","Europe/Riga":"LV","Africa/Tripoli":"LY","Africa/Casablanca":"MA","Europe/Monaco":"MC","Europe/Chisinau":"MD","Europe/Podgorica":"ME","America/Marigot":"MF","Indian/Antananarivo":"MG","Pacific/Majuro":"MH","Pacific/Kwajalein":"MH","Europe/Skopje":"MK","Africa/Bamako":"ML","Asia/Yangon":"MM","Asia/Ulaanbaatar":"MN","Asia/Hovd":"MN","Asia/Macau":"MO","Pacific/Saipan":"MP","America/Martinique":"MQ","Africa/Nouakchott":"MR","America/Montserrat":"MS","Europe/Malta":"MT","Indian/Mauritius":"MU","Indian/Maldives":"MV","Africa/Blantyre":"MW","America/Mexico_City":"MX","America/Cancun":"MX","America/Merida":"MX","America/Monterrey":"MX","America/Matamoros":"MX","America/Chihuahua":"MX","America/Ciudad_Juarez":"MX","America/Ojinaga":"MX","America/Mazatlan":"MX","America/Bahia_Banderas":"MX","America/Hermosillo":"MX","America/Tijuana":"MX","Asia/Kuala_Lumpur":"MY","Asia/Kuching":"MY","Africa/Maputo":"MZ","Africa/Windhoek":"NA","Pacific/Noumea":"NC","Africa/Niamey":"NE","Pacific/Norfolk":"NF","Africa/Lagos":"NG","America/Managua":"NI","Europe/Amsterdam":"NL","Europe/Oslo":"NO","Asia/Kathmandu":"NP","Pacific/Nauru":"NR","Pacific/Niue":"NU","Pacific/Auckland":"NZ","Pacific/Chatham":"NZ","Asia/Muscat":"OM","America/Panama":"PA","America/Lima":"PE","Pacific/Tahiti":"PF","Pacific/Marquesas":"PF","Pacific/Gambier":"PF","Pacific/Port_Moresby":"PG","Pacific/Bougainville":"PG","Asia/Manila":"PH","Asia/Karachi":"PK","Europe/Warsaw":"PL","America/Miquelon":"PM","Pacific/Pitcairn":"PN","America/Puerto_Rico":"PR","Asia/Gaza":"PS","Asia/Hebron":"PS","Europe/Lisbon":"PT","Atlantic/Madeira":"PT","Atlantic/Azores":"PT","Pacific/Palau":"PW","America/Asuncion":"PY","Asia/Qatar":"QA","Indian/Reunion":"RE","Europe/Bucharest":"RO","Europe/Belgrade":"RS","Europe/Kaliningrad":"RU","Europe/Moscow":"RU","Europe/Simferopol":"UA","Europe/Kirov":"RU","Europe/Volgograd":"RU","Europe/Astrakhan":"RU","Europe/Saratov":"RU","Europe/Ulyanovsk":"RU","Europe/Samara":"RU","Asia/Yekaterinburg":"RU","Asia/Omsk":"RU","Asia/Novosibirsk":"RU","Asia/Barnaul":"RU","Asia/Tomsk":"RU","Asia/Novokuznetsk":"RU","Asia/Krasnoyarsk":"RU","Asia/Irkutsk":"RU","Asia/Chita":"RU","Asia/Yakutsk":"RU","Asia/Khandyga":"RU","Asia/Vladivostok":"RU","Asia/Ust-Nera":"RU","Asia/Magadan":"RU","Asia/Sakhalin":"RU","Asia/Srednekolymsk":"RU","Asia/Kamchatka":"RU","Asia/Anadyr":"RU","Africa/Kigali":"RW","Asia/Riyadh":"SA","Pacific/Guadalcanal":"SB","Indian/Mahe":"SC","Africa/Khartoum":"SD","Europe/Stockholm":"SE","Asia/Singapore":"SG","Atlantic/St_Helena":"SH","Europe/Ljubljana":"SI","Arctic/Longyearbyen":"SJ","Europe/Bratislava":"SK","Africa/Freetown":"SL","Europe/San_Marino":"SM","Africa/Dakar":"SN","Africa/Mogadishu":"SO","America/Paramaribo":"SR","Africa/Juba":"SS","Africa/Sao_Tome":"ST","America/El_Salvador":"SV","America/Lower_Princes":"SX","Asia/Damascus":"SY","Africa/Mbabane":"SZ","America/Grand_Turk":"TC","Africa/Ndjamena":"TD","Indian/Kerguelen":"TF","Africa/Lome":"TG","Asia/Bangkok":"TH","Asia/Dushanbe":"TJ","Pacific/Fakaofo":"TK","Asia/Dili":"TL","Asia/Ashgabat":"TM","Africa/Tunis":"TN","Pacific/Tongatapu":"TO","Europe/Istanbul":"TR","America/Port_of_Spain":"TT","Pacific/Funafuti":"TV","Asia/Taipei":"TW","Africa/Dar_es_Salaam":"TZ","Europe/Kyiv":"UA","Africa/Kampala":"UG","Pacific/Midway":"UM","Pacific/Wake":"UM","America/New_York":"US","America/Detroit":"US","America/Kentucky/Louisville":"US","America/Kentucky/Monticello":"US","America/Indiana/Indianapolis":"US","America/Indiana/Vincennes":"US","America/Indiana/Winamac":"US","America/Indiana/Marengo":"US","America/Indiana/Petersburg":"US","America/Indiana/Vevay":"US","America/Chicago":"US","America/Indiana/Tell_City":"US","America/Indiana/Knox":"US","America/Menominee":"US","America/North_Dakota/Center":"US","America/North_Dakota/New_Salem":"US","America/North_Dakota/Beulah":"US","America/Denver":"US","America/Boise":"US","America/Phoenix":"US","America/Los_Angeles":"US","America/Anchorage":"US","America/Juneau":"US","America/Sitka":"US","America/Metlakatla":"US","America/Yakutat":"US","America/Nome":"US","America/Adak":"US","Pacific/Honolulu":"US","America/Montevideo":"UY","Asia/Samarkand":"UZ","Asia/Tashkent":"UZ","Europe/Vatican":"VA","America/St_Vincent":"VC","America/Caracas":"VE","America/Tortola":"VG","America/St_Thomas":"VI","Asia/Ho_Chi_Minh":"VN","Pacific/Efate":"VU","Pacific/Wallis":"WF","Pacific/Apia":"WS","Asia/Aden":"YE","Indian/Mayotte":"YT","Africa/Johannesburg":"ZA","Africa/Lusaka":"ZM","Africa/Harare":"ZW","Asia/Calcutta":"IN","Asia/Saigon":"VN","Asia/Katmandu":"NP","Asia/Rangoon":"MM","Europe/Kiev":"UA","Africa/Asmera":"ER","Atlantic/Faeroe":"FO","America/Buenos_Aires":"AR"}
 export default async function earn(args: any, ctx: Ctx) {
   const res = await handle(args, ctx)
   if (args?.strict && !res.ok) throw new Error(String(res.error))
@@ -529,6 +552,8 @@ async function handle(args: any, ctx: Ctx): Promise<any> {
   if (type === "ping") return { now, ok: true }
   if (!REQUEST_ID.test(rid)) return { now, ok: false, error: "Missing request id." }
   try {
+    // The settings doc and (for Cherry guests) the guest link are independent: read them together.
+    const guestLinkP = ctx.user.isAnonymous === true && type !== "cherryLink" ? Promise.resolve(ctx.bounded.get(`guestLinks/${guest}`)).then(unwrap).catch(() => null) : null
     const cfgDoc = await Promise.resolve(ctx.bounded.get("config/global")).then(unwrap).catch(() => null)
     const cfg: Cfg = { ...DEFAULTS, ...(cfgDoc ?? {}) }
     let cherryWalletOf = ""
@@ -542,7 +567,7 @@ async function handle(args: any, ctx: Ctx): Promise<any> {
         uid = String(acct?.uid || legacy?.userId || guest)
         cherryId = { ...v, accountId }
       } else {
-        const link = unwrap(await ctx.bounded.get(`guestLinks/${guest}`))
+        const link = await guestLinkP
         if (!link?.uid) return { now, ok: false, error: "Open SoEarn from Cherry again to sign in." }
         uid = String(link.uid)
         cherryWalletOf = String(link.wallet || "")
@@ -554,22 +579,23 @@ async function handle(args: any, ctx: Ctx): Promise<any> {
     s.cherryWallet = cherryWalletOf
     const isAdmin = uid === ADMIN
     // Repeating a request id never applies it twice.
-    const seen = await s.read(`requests/${uid}/ids/${rid}`)
+    // Passive actions are safe to repeat, so they skip the request-id record (one read and one write less).
+    const passive = type === "me" || type === "presence" || type === "view" || type === "viewBatch"
+    const [seen, me, flag, ag] = await Promise.all([
+      passive ? null : s.read(`requests/${uid}/ids/${rid}`),
+      s.read(`users/${uid}`),
+      s.read(`flags/${uid}`),
+      s.read(`agents/${uid}`),
+    ])
     if (seen) return { now, ok: true, duplicate: true, message: "Already done." }
-
-    const me = await s.read(`users/${uid}`)
     if (type !== "register" && type !== "cherryLink" && !me) return { now, ok: false, error: "Create your profile first." }
-    const flag = await s.read(`flags/${uid}`)
     // Agent accounts only run the task-poster actions. They cannot claim bonuses, faucets or earnings.
-    if (me && type !== "register") {
-      const ag = await s.read(`agents/${uid}`)
-      if (ag && !AGENT_OK.has(type)) return { now, ok: false, error: "Agent accounts can create and review tasks only." }
-    }
+    if (me && type !== "register" && ag && !AGENT_OK.has(type)) return { now, ok: false, error: "Agent accounts can create and review tasks only." }
     const writes = type !== "me"
     if (writes && flag?.suspended && !isAdmin) return { now, ok: false, error: "This account is suspended." }
 
     const out = await run(type, d, s, me, isAdmin)
-    if (type !== "me" && type !== "ping" && type !== "presence") s.put(`requests/${uid}/ids/${rid}`, { at: now, action: type })
+    if (!passive && type !== "ping") s.put(`requests/${uid}/ids/${rid}`, { at: now, action: type })
     if (s.ops.length) {
       s.flush()
       // Wallets and the pool must exist before they are updated, so new ones are created at version 1.
@@ -578,6 +604,7 @@ async function handle(args: any, ctx: Ctx): Promise<any> {
       } catch (e: any) {
         const msg = String(e?.message ?? e)
         if (/version|conflict|409|exists|already/i.test(msg)) return { now, ok: false, retry: true, error: args?.strict ? `Busy: ${msg.slice(0, 300)}` : "Busy, trying again." }
+        console.error("write refused", type, s.ops.map((o) => o.path).join(","))
         return { now, ok: false, error: `That was refused: ${msg.slice(0, 160)}`, ...(isAdmin ? { ops: s.ops.map((o) => o.path) } : {}) }
       }
     }
@@ -607,7 +634,7 @@ function savePool(s: Session, p: Pool) {
 }
 
 // Weekly Hub points for the public leaderboard. One call per person per action.
-const AGENT_OK = new Set(["me", "ping", "agentInfo", "deposit", "depositQuote", "syncDeposits", "taskCreate", "taskReview", "taskCancel", "taskSweep", "withdraw", "rpc"])
+const AGENT_OK = new Set(["me", "ping", "agentInfo", "deposit", "depositQuote", "syncDeposits", "taskCreate", "taskReview", "taskCancel", "taskSweep", "taskSweepMany", "withdraw", "rpc"])
 const AGENT_WAIT = 48 * 3600
 
 /** Approve one submission and pay the worker. Used by manual review and by the 48-hour auto-approval. */
@@ -703,9 +730,17 @@ async function solPrice(s: Session): Promise<number> {
   return Math.round(price * Math.pow(10, exp) * 1e6)
 }
 
+const RANKS = [[1, "Newcomer"], [11, "Connector"], [26, "Contributor"], [51, "Creator"], [101, "Explorer"], [201, "Pathfinder"], [351, "Builder"], [501, "Guardian"], [751, "Catalyst"], [1001, "Pioneer"], [2001, "Ecosystem Leader"], [5001, "Architect"], [10001, "SoEarn Legend"]] as const
+const rankAt = (lv: number) => { let i = 0; RANKS.forEach((r, k) => { if (lv >= r[0]) i = k }); return i }
+function rankUp(s: Session, uid: string, from: number, to: number) {
+  const a = rankAt(from), b = rankAt(to)
+  if (b > a) s.note(uid, "reward", `Rank up! You are now ${RANKS[b][1]} (level ${to}).`, "profile")
+}
+
 function giveXp(s: Session, me: any, xp: number) {
   const next = (me.xp ?? 0) + xp
   Object.assign(me, lvSnap(me))
+  rankUp(s, s.uid, me.level ?? levelFor(me.xp ?? 0, me), levelFor(next, me))
   s.put(`users/${s.uid}`, { ...me, xp: next, level: levelFor(next, me), version: (me.version ?? 0) + 1 })
   me.xp = next; me.level = levelFor(next, me); me.version = (me.version ?? 0) + 1
 }
@@ -716,6 +751,7 @@ async function giveXpTo(s: Session, uid: string, xp: number) {
   if (!u) return
   const next = (u.xp ?? 0) + xp
   const base = { ...u, ...lvSnap(u) }
+  rankUp(s, uid, u.level ?? levelFor(u.xp ?? 0, base), levelFor(next, base))
   s.put(`users/${uid}`, { ...base, xp: next, level: levelFor(next, base), version: (u.version ?? 0) + 1 })
 }
 
@@ -728,6 +764,10 @@ const MISSION_PRIZES = [300_000, 200_000, 150_000, 100_000, 70_000, 60_000, 40_0
 const CHEST_TIERS = [{ id: "b", need: 5, skr: 500_000 }, { id: "s", need: 10, skr: 1_000_000 }, { id: "g", need: 15, skr: 5_000_000 }]
 export const mysteryKind = (day: number) => ["post", "comment", "task", "checkin"][day % 4]
 const STREAK_BONUS: Record<number, number> = { 3: 30, 7: 100, 14: 250, 30: 600 }
+async function mwCfg(s: Session, week: number, cfg: Cfg) {
+  const x = await s.read(`mcfg/${week}`)
+  return { pool: (x?.pool ?? cfg.missionPool ?? USD) as number, min: (x?.min ?? cfg.missionMin ?? 1000) as number }
+}
 async function mAdd(s: Session, who: { username: string; avatar?: string }, uid: string, pts: number) {
   if (pts <= 0) return
   const week = weekOf(s.now)
@@ -760,6 +800,8 @@ const ocOriginal = (p: any) => !!p && ((String(p.text ?? "").length >= 30 || !!p
 /** Original Content Rewards: counts a verified user's view, like or reply on someone's original post toward the author's week. */
 async function ocCount(s: Session, actor: any, post: any, kind: "view" | "like" | "reply", ref: string) {
   if (!post || post.authorId === s.uid || !activeVer(actor, s.now) || !ocOriginal(post) || s.now - (post.createdAt ?? 0) > 14 * 86400) return
+  // Engagement only counts for authors who are in the program and still hold an active badge.
+  if (!(await s.read(`ocMembers/${post.authorId}`)) || !activeVer(await s.read(`users/${post.authorId}`), s.now)) return
   const wk = weekOf(s.now)
   const key = kind === "view" ? `view_${ref}_${s.uid}` : `${kind}_${s.uid}_${post.authorId}`
   const pk = `ocPair/${wk}/k/${key}`
@@ -769,6 +811,46 @@ async function ocCount(s: Session, actor: any, post: any, kind: "view" | "like" 
   const cur = (await s.read(wp)) ?? { views: 0, likes: 0, replies: 0, score: 0, version: 0 }
   const add = kind === "view" ? 1 : kind === "like" ? 3 : 5
   s.put(wp, { views: cur.views + (kind === "view" ? 1 : 0), likes: cur.likes + (kind === "like" ? 1 : 0), replies: cur.replies + (kind === "reply" ? 1 : 0), score: cur.score + add, version: cur.version + 1 })
+}
+async function mentionNotify(s: Session, text: string, fromName: string, fromId: string, postId: string, what: string) {
+  const seen = new Set<string>()
+  for (const m of text.matchAll(/(?<![\w@])@([A-Za-z0-9_]{3,16})\b/g)) {
+    const h = m[1].toLowerCase()
+    if (seen.has(h) || h === fromName.toLowerCase()) continue
+    seen.add(h)
+    if (seen.size > 5) break
+    const claim: any = await s.read(`usernames/${h}`)
+    if (!claim || claim.ownerUserId === fromId || !(await s.read(`users/${claim.ownerUserId}`))) continue
+    s.note(claim.ownerUserId, "mention", `${fromName} mentioned you in ${what}`, `p/${postId}`)
+  }
+}
+async function ocSettleWeek(s: Session, wk: number, cfg: Cfg, now: number) {
+  const rows = await s.list(`ocWeek/${wk}/u`, { limit: 300 })
+  const q: { uid: string; score: number }[] = []
+  for (const r of rows) {
+    const u = String(r._key ?? "").split("/").pop() ?? ""
+    if (!u || (r.score ?? 0) < cfg.ocMin) continue
+    if (!(await s.read(`ocMembers/${u}`))) continue
+    const ban: any = await s.read(`ocBanned/${u}`)
+    if (ban && ban.on === 1) continue
+    if (!activeVer(await s.read(`users/${u}`), now)) continue
+    if ((await s.read(`flags/${u}`))?.suspended) continue
+    q.push({ uid: u, score: r.score })
+  }
+  q.sort((a, b) => b.score - a.score)
+  const top = q.slice(0, 80)
+  const total = top.reduce((a, x) => a + x.score, 0)
+  let paid = 0
+  for (const x of top) {
+    const share = Math.min(x.score / total, cfg.ocCapPct / 100)
+    const amount = Math.floor((cfg.ocPool * share) / 10000) * 10000
+    if (amount < 10000) continue
+    paid += amount
+    s.put(`ocPay/${x.uid}/w/${wk}`, { week: wk, amount, score: x.score, status: "held", releaseAt: now + 7 * 86400, version: 1 })
+    s.note(x.uid, "reward", `Original Content Rewards: ${(amount / USD).toFixed(2)} USDC for last week. It unlocks in 7 days.`, "creators")
+  }
+  s.put(`ocDone/${wk}`, { at: now, n: top.length, total, paid })
+  return { n: top.length, paid }
 }
 async function ocStats(s: Session, uid: string, me: any, cfg: Cfg) {
   const now = s.now
@@ -785,6 +867,11 @@ async function ocStats(s: Session, uid: string, me: any, cfg: Cfg) {
     ok: verified && followers >= cfg.ocFollowers && views >= cfg.ocViews && posts >= cfg.ocPosts }
 }
 
+/** A confirmed deposit counts for the deposit missions. Missions pay XP only. */
+async function depositMissions(s: Session, uid: string, amount: number) {
+  if (amount >= 1 * USD) await bump(s, uid, "deposit")
+  if (amount >= 5 * USD) await bump(s, uid, "deposit5")
+}
 async function bump(s: Session, uid: string, kind: string) {
   // On the mystery day the same action also counts for the mystery mission. Both land in one document, so they are written together.
   const kinds = kind === mysteryKind(dayOf(s.now)) ? [kind, "mystery"] : [kind]
@@ -829,7 +916,7 @@ async function payOrder(s: Session, o: any, oid: string, rating = 0, review = ""
 const DEMO_MINT = "DemoTest1111111111111111111111111111111111"
 async function holdOf(s: Session, me: any, mint: string): Promise<number> {
   if (mint === DEMO_MINT) return Number((await s.read(`demoHolds/${s.uid}`))?.amount ?? 0)
-  const addrs = [...new Set([me?.address, s.cherryWallet].filter((a) => a && SOL_ADDR.test(String(a))).map(String))]
+  const addrs = [...new Set([me?.address, (s.c as any)?.user?.address, s.cherry?.wallet, s.cherryWallet, s.uid].filter((a) => a && SOL_ADDR.test(String(a))).map(String))]
   let tot = 0
   for (let i = 0; i < addrs.length; i++) {
     const r = await helius(s, "getTokenAccountsByOwner", [addrs[i], { mint }, { encoding: "jsonParsed" }], `hold${i}${mint.slice(0, 6)}`).catch(() => null)
@@ -852,7 +939,77 @@ async function releaseStale(s: Session, tid: string, t: any, skip = ""): Promise
   }
   return { t: { ...t, filled: Math.max(0, t.filled - old.length) }, n: old.length }
 }
-async function qualifyReferral(s: Session, workerId: string) {
+// ---- Monthly Creators board: engagement on original posts, new followers and qualified invites, scored once an hour.
+const CB_SPLIT = [25, 18, 14, 11, 9, 7, 6, 4, 3, 3]
+const monthOf = (t: number) => { const d = new Date(t * 1000); return d.getUTCFullYear() * 12 + d.getUTCMonth() }
+const monthStart = (m: number) => Date.UTC(Math.floor(m / 12), m % 12, 1) / 1000
+/** A follower counts when they have posted something real: 10+ letters, not hidden or deleted, at least 48 hours old. */
+async function cbRealFollower(s: Session, fid: string, monthFirst: Map<string, number>): Promise<boolean> {
+  const cutoff = s.now - 48 * 3600
+  const mf = monthFirst.get(fid)
+  if (mf !== undefined && mf <= cutoff) return true
+  const q = await s.read(`qualFollower/${fid}`)
+  if (q?.ok) return true
+  if (q && s.now - q.at < 6 * 3600) return false
+  const mine = await s.list("posts", { filter: { authorId: fid }, limit: 20 })
+  const ok = mine.some((p: any) => !p.deleted && !p.hidden && p.createdAt <= cutoff && String(p.text ?? "").replace(/[^\p{L}\p{N}]/gu, "").length >= 10)
+  s.put(`qualFollower/${fid}`, { ok, at: s.now })
+  return ok
+}
+async function cbCompute(s: Session, m: number, final: boolean, cfg: Cfg) {
+  const from = monthStart(m), to = monthStart(m + 1)
+  const PP = cfg.cbPostPts ?? 5, FP = cfg.cbFollowPts ?? 1, IP = cfg.cbInvitePts ?? 50, EPER = Math.max(1, cfg.cbEmosPer ?? 10), ECAP = cfg.cbEmosCap ?? 1e9, PDAY = Math.max(1, cfg.cbPostDay ?? 5)
+  const posts = await s.list("posts", { filter: { createdAt: { $gte: from } }, limit: 4000 })
+  const by = new Map<string, { n: string; first: number; days: Map<number, number>; seen: Set<string> }>()
+  for (const p of posts) {
+    if (p.deleted || p.hidden || !p.authorId || p.authorId === ADMIN || p.createdAt >= to) continue
+    const text = String(p.text ?? "").toLowerCase().replace(/\s+/g, " ").trim()
+    if (text.replace(/[^\p{L}\p{N}]/gu, "").length < 10) continue
+    const a = by.get(p.authorId) ?? { n: String(p.authorName ?? ""), first: p.createdAt, days: new Map<number, number>(), seen: new Set<string>() }
+    a.first = Math.min(a.first, p.createdAt)
+    if (a.seen.has(text)) continue
+    a.seen.add(text)
+    const d = Math.floor(p.createdAt / 86400)
+    a.days.set(d, (a.days.get(d) ?? 0) + 1)
+    by.set(p.authorId, a)
+  }
+  const firstPost = new Map<string, number>()
+  for (const [u, v] of by.entries()) firstPost.set(u, v.first)
+  const counted = (v: { days: Map<number, number> }) => [...v.days.values()].reduce((x, c) => x + Math.min(PDAY, c), 0)
+  const cands = [...by.entries()].map(([u, v]) => ({ u, n: v.n, p: counted(v) })).sort((a, b) => b.p - a.p).slice(0, 60)
+  const rows: { u: string; n: string; p: number; f: number; i: number; h: number; pp: number; fp: number; ip: number; hp: number; v: number; s: number }[] = []
+  for (let k = 0; k < cands.length; k += 10) {
+    const part = await Promise.all(cands.slice(k, k + 10).map(async (c) => {
+      const [rf, eb, us] = await Promise.all([
+        s.list(`referrals/${c.u}/list`, { filter: { at: { $gte: from } }, limit: 200 }),
+        s.read(`emosBoard/${c.u}`),
+        s.read(`users/${c.u}`),
+      ])
+      const f = 0
+      // Qualified invites: joined in the month and completed a task, OR got verified, OR holds 1,000+ EMOS IOU.
+      let i = 0, checks = 0
+      for (const r of rf) {
+        if (r.at >= to) continue
+        let ok = !!r.qualified
+        if (!ok && checks < 60) {
+          checks++
+          const [iu, ie] = await Promise.all([s.read(`users/${r._key}`), s.read(`emosBoard/${r._key}`)])
+          const why = activeVer(iu, s.now) ? "got verified" : (ie?.total ?? 0) >= 1000 ? "holds EMOS IOU" : ""
+          if (why) { await qualifyReferral(s, String(r._key), why); ok = true }
+        }
+        if (ok) i++
+      }
+      const h = Math.round(eb?.total ?? 0)
+      const pp = c.p * PP, fp = 0, ip = i * IP, hp = Math.min(ECAP, Math.floor(h / EPER))
+      return { u: c.u, n: c.n, p: c.p, f, i, h, pp, fp, ip, hp, v: activeVer(us, s.now) ? 1 : 0, s: pp + fp + ip + hp }
+    }))
+    rows.push(...part)
+  }
+  rows.sort((a, b) => b.s - a.s)
+  const cur = await s.read(`cboard/${m}`)
+  s.put(`cboard/${m}`, { m, at: s.now, final, pool: cfg.cbPool ?? 40 * USD, min: cfg.cbMin ?? 20, rows: JSON.stringify(rows.slice(0, 25)), version: (cur?.version ?? 0) + 1 })
+}
+async function qualifyReferral(s: Session, workerId: string, why = "completed their first task") {
   const w = await s.read(`users/${workerId}`)
   if (!w?.refBy || w.refBy === workerId || s.cfg.refReward <= 0) return
   const key = `referrals/${w.refBy}/list/${workerId}`
@@ -861,9 +1018,44 @@ async function qualifyReferral(s: Session, workerId: string) {
   s.put(key, { ...r, qualified: true, reward: s.cfg.refReward })
   s.put(`accruals/${w.refBy}/list/referral_${workerId}`, { kind: "referral", amount: s.cfg.refReward, ref: workerId, at: s.now, claimed: false })
   await bump(s, w.refBy, "invite")
-  s.note(w.refBy, "referral", `${w.username} completed their first task. Referral reward earned.`, "earn")
+  s.note(w.refBy, "referral", `${w.username} ${why}. Referral reward earned.`, "earn")
 }
 
+function entryFrom(uid: string, d: any): { url: string; cap: string } | null {
+  const path = typeof d.path === "string" ? d.path : "", url = typeof d.url === "string" ? d.url : ""
+  if (!path && !url) return null
+  if (!path.startsWith(`postImages/${uid}/files/`) || !/^https:\/\/[^\s]{8,580}$/.test(url)) fail("That image could not be used. Try another one.")
+  return { url, cap: clean(d.caption, 120) }
+}
+async function doView(s: Session, me: any, uid: string, pid: string, pre?: { post?: any; prev?: any }): Promise<{ paid?: boolean } | null> {
+  const now = s.now, cfg = s.cfg
+  const post = pre?.post !== undefined ? pre.post : await s.read(`posts/${pid}`)
+  if (!post) return null
+  const own = post.authorId === uid
+  if (!own) await ocCount(s, me, post, "view", pid)
+  const key = `postViews/${pid}/by/${uid}`
+  const prev = pre?.prev !== undefined ? pre.prev : await s.read(key)
+  const recount = !prev || now - (prev.at ?? 0) >= 1800
+  const canPay = !own && (!prev || prev.paid === false) && !postIssue(String(post.text ?? ""))
+  let paid = prev ? prev.paid !== false : false
+  if (canPay) {
+    const pr = await s.read(`presence/${uid}`)
+    const eligible = !!pr && pr.day === dayOf(now) && pr.secs >= VIEWER_SECS && String(pr.tabs).split(",").filter(Boolean).length >= VIEWER_TABS
+    if (eligible && cfg.viewRate > 0) {
+      const today = await s.list(`accruals/${post.authorId}/list`, { filter: { kind: "view", at: { $gte: dayOf(now) * 86400 } }, limit: Math.min(cfg.dailyViewCap, 1000) })
+      const fromThis = today.filter((r) => String(r._key ?? "").endsWith(`_${uid}`)).length
+      if (today.length < cfg.dailyViewCap && fromThis < MAX_VIEWS_PER_PAIR) {
+        paid = true
+        s.put(`accruals/${post.authorId}/list/view_${pid}_${uid}`, { kind: "view", amount: cfg.viewRate, ref: pid, at: now, claimed: false })
+      }
+    }
+  }
+  const newlyPaid = canPay && paid
+  if (!recount && !newlyPaid) return { paid }
+  s.put(key, { at: recount ? now : prev.at, paid })
+  s.put(`posts/${pid}`, { ...post, views: post.views + (recount ? 1 : 0), eligibleViews: post.eligibleViews + (newlyPaid ? 1 : 0), version: post.version + 1 })
+  return { paid }
+}
 async function run(type: string, d: Record<string, any>, s: Session, me: any, isAdmin: boolean): Promise<Record<string, unknown>> {
   const { uid, now, cfg } = s
   switch (type) {
@@ -884,7 +1076,11 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       const avatar0 = d.avatar === undefined || d.avatar === "" ? "#2FE6A6" : AVATAR.test(String(d.avatar)) ? String(d.avatar) : fail("That profile picture could not be used. Try another image.")
       s.put(`board/${uid}`, { username, avatar: avatar0, earned: 0, tasks: 0, wEarned: 0, wk: weekOf(now) })
       s.put(`usernames/${username}`, { ownerUserId: uid, createdAt: now })
-      s.put(`users/${uid}`, { username, avatar: avatar0, bio: "", verified: false, xp: 0, level: 1, rep: 0, followers: 0, following: 0, posts: 0, joinedAt: now, lastPostAt: 0, address: SOL_ADDR.test(address) ? address : "", refBy, version: 1 })
+      const tz0 = clean(d.tz, 40)
+      const pick = String(d.country ?? "").toUpperCase()
+      const country0 = /^[A-Z]{2}$/.test(pick) ? pick : (TZC[tz0] ?? "")
+      if (/^[A-Za-z_]+(\/[A-Za-z_+\-0-9]+){0,2}$/.test(tz0)) s.put(`geo/${uid}`, { tz: tz0, at: now })
+      s.put(`users/${uid}`, { username, avatar: avatar0, country: country0, bio: "", verified: false, xp: 0, level: 1, rep: 0, followers: 0, following: 0, posts: 0, joinedAt: now, lastPostAt: 0, address: SOL_ADDR.test(address) ? address : "", refBy, version: 1 })
       await grantBonus(s, uid, cfg)
       return { message: `Welcome, ${username}!` }
     }
@@ -914,8 +1110,11 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
     case "me": {
       const w = await s.wallet(uid)
       const before = JSON.stringify(w)
+      // An older wallet still needs its deposited/earned split saved once, so the app shows the right numbers.
+      const storedW: any = await s.read(`wallets/${uid}`)
+      const unsaved = !!storedW && storedW.locked === undefined
       await s.release(uid)
-      if (JSON.stringify(w) === before) s.ops = []
+      if (JSON.stringify(w) === before && !unsaved) s.ops = []
       // Verified members get their EMOS IOU grant as soon as the app syncs after verification (no need to open the EMOS page); a pending correction applies here too.
       const adjPending: any = await s.read(`emosAdj/${uid}`)
       const vNow = activeVer(me, now) && !isAdmin
@@ -941,8 +1140,42 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
         if (!path.startsWith(`postImages/${uid}/files/`) || !/^https:\/\/[^\s]{8,580}$/.test(url)) fail("That cover photo could not be used. Try another one.")
         cover = url
       }
-      s.put(`users/${uid}`, { ...me, bio, avatar, address, cover, version: me.version + 1 })
+      const country: string = me.country ?? "" // fixed at sign-up; not editable afterwards
+      s.put(`users/${uid}`, { ...me, bio, avatar, address, cover, country, version: me.version + 1 })
       return { message: "Profile saved." }
+    }
+    case "seenTz": {
+      const tz = clean(d.tz, 40)
+      if (!/^[A-Za-z_]+(\/[A-Za-z_+\-0-9]+){0,2}$/.test(tz)) return { ok: true }
+      const g = await s.read(`geo/${uid}`)
+      if (g?.tz !== tz) s.put(`geo/${uid}`, { tz, at: now })
+      const me2 = await s.read(`users/${uid}`)
+      if (me2 && !me2.country && TZC[tz]) s.put(`users/${uid}`, { ...me2, country: TZC[tz], version: me2.version + 1 })
+      return { ok: true }
+    }
+    case "adminSetCountry": {
+      if (!isAdmin) fail("Admins only.")
+      const t = clean(d.userId, 64), c = String(d.country ?? "").toUpperCase()
+      if (!/^[A-Z]{2}$/.test(c) && c !== "") fail("Use a 2-letter country code.")
+      const u0 = await s.read(`users/${t}`)
+      if (!u0) fail("User not found.")
+      s.put(`users/${t}`, { ...u0, country: c, version: u0.version + 1 })
+      return { ok: true }
+    }
+    case "adminNames": {
+      if (!isAdmin) fail("Admins only.")
+      const ids = (Array.isArray(d.ids) ? d.ids : []).map((x: unknown) => clean(x, 64)).filter(Boolean).slice(0, 80)
+      const names: Record<string, string> = {}
+      for (const id of ids) { const u = await s.read(`users/${id}`); if (u?.username) names[id] = String(u.username) }
+      return { names }
+    }
+    case "adminGeo": {
+      if (!isAdmin) fail("Admins only.")
+      const us = await s.listAll("users", 12)
+      const gs = await s.listAll("geo", 12)
+      const tzs: Record<string, string> = {}
+      for (const g of gs) tzs[String(g._key)] = String(g.tz ?? "")
+      return { ids: us.map((r) => String(r._key)), country: us.map((r) => String(r.country ?? "")), tz: us.map((r) => tzs[String(r._key)] ?? "") }
     }
     case "deposit": {
       if (!cfg.deposits || !cfg.treasury) fail("Deposits are not open yet.")
@@ -950,6 +1183,9 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       if (!/^[1-9A-HJ-NP-Za-km-z]{60,90}$/.test(sig)) fail("That is not a valid transaction signature.")
       const key = sig.slice(0, 60)
       if (await s.read(`deposits/${key}`)) fail("That deposit was already credited.")
+      let seenMark: any = null
+      try { seenMark = await s.read(`depositSeen/${key}`) } catch { seenMark = null }
+      if (seenMark) fail("That deposit was already handled.")
       let tx: any
       try {
         const res = await ctx.services.invoke("HELIUS_RPC_CALL", { method: "getTransaction", params: [sig, { encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 0 }] }, { idempotencyKey: `soearn-tx:${sig}:${Math.floor(now / 5)}` })
@@ -965,15 +1201,26 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       const sentBy = (owner: string) => usdcOf(tx.meta?.preTokenBalances ?? [], owner) - usdcOf(tx.meta?.postTokenBalances ?? [], owner)
       const fromCherry = !!s.cherryWallet && sentBy(s.cherryWallet) > 0
       if (!hasMemo && !fromCherry) fail("That transaction was not made from your SoEarn account.")
-      const bal = (arr: any[]) => arr.filter((b) => b.owner === cfg.treasury && b.mint === USDC_MINT).reduce((n, b) => n + Number(b.uiTokenAmount?.amount ?? 0), 0)
+      // Early deposits (December 11) went to the wallet that now pays USDC withdrawals: an admin can credit those with owner "payout".
+      const rcv = d.owner === "payout" ? "8MdVyqVW3B71EGYMT3DCThLdBDRniirssKGtWJhNUZ4k" : cfg.treasury
+      const bal = (arr: any[]) => arr.filter((b) => b.owner === rcv && b.mint === USDC_MINT).reduce((n, b) => n + Number(b.uiTokenAmount?.amount ?? 0), 0)
       const amount = bal(tx.meta?.postTokenBalances ?? []) - bal(tx.meta?.preTokenBalances ?? [])
       if (!(amount > 0)) fail("No USDC reached the SoEarn treasury in that transaction.")
       if (amount < cfg.minDeposit) fail(`The minimum deposit is ${cfg.minDeposit / USD} USDC.`)
       if (amount > 1000 * USD) fail("That deposit is above the per-transaction limit. Contact support.")
+      // A wallet already registered to one account can only fund that account.
+      for (const b of tx.meta?.preTokenBalances ?? []) {
+        if (b?.mint !== USDC_MINT || !b?.owner || b.owner === cfg.treasury || sentBy(b.owner) <= 0) continue
+        let reg: any = null
+        try { reg = await s.read(`depositWallets/${b.owner}`) } catch { reg = null }
+        if (reg?.userId && String(reg.userId) !== uid) fail("That wallet is linked to a different SoEarn account, so this deposit cannot be credited here.")
+      }
       // This session may not be able to read a dismissed or reversed deposit record, so also check the account's own wallet history.
       if ((await s.list(`ledger/${uid}/items`, { filter: { ref: sig }, limit: 1 })).length > 0) fail("That deposit was already handled.")
       await s.move(uid, "deposit", amount, "available", "USDC deposit", sig)
       s.put(`deposits/${key}`, { userId: uid, sig, amount, at: now })
+      s.put(`depositSeen/${key}`, { at: now })
+      await depositMissions(s, uid, amount)
       return { message: `${(amount / USD).toFixed(2)} USDC added to your balance.` }
     }
     case "depositQuote": {
@@ -1003,6 +1250,7 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
         if (row?.err || !row?.signature) continue
         if (row.blockTime && now - row.blockTime > 14 * 86400) continue
         const key = String(row.signature).slice(0, 60)
+        if (await soft(`depositSeen/${key}`)) continue // handled before (credited, reversed or dismissed): every session can read this marker
         let seen: any
         try { seen = await s.read(`deposits/${key}`) } catch { seen = { userId: "other" } }
         if (seen && seen.userId !== "unmatched") continue
@@ -1027,6 +1275,8 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
           if (!target) { const mineW = [s.cherryWallet, s.cherry?.wallet].filter(Boolean).map(String); if (senders.some((w) => mineW.includes(w))) target = uid }
           if (!target) { const tg = await soft(`depositTags/${amount % 10000}`); if (tg?.userId) target = String(tg.userId) }
         }
+        // A sender wallet registered to an account always funds that account, whatever the memo or sign-in says.
+        if (target) for (const w of senders) { const reg = await soft(`depositWallets/${w}`); if (reg?.userId && String(reg.userId) !== target) { target = String(reg.userId); break } }
         if (!target) { const u = amount >= cfg.minDeposit ? "unmatched" : "dust"; if (!seen || seen.userId !== u) s.put(`deposits/${key}`, { userId: u, sig: row.signature, amount: Math.max(0, amount), from: senders[0] ?? "", at: now }); continue }
         // A session that cannot read a deposit record sees it as new, so also check the account's own ledger: a transaction already credited (or reversed by an admin) is never credited again.
         let dup = false
@@ -1034,9 +1284,11 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
         if (dup) continue
         try { await s.move(target, "deposit", amount, "available", "USDC deposit", row.signature) } catch { continue } // someone else's wallet that this session cannot open: their own sync (or an admin) credits it
         s.put(`deposits/${key}`, { userId: target, sig: row.signature, amount, at: now })
+        s.put(`depositSeen/${key}`, { at: now })
         s.note(target, "deposit", `${(amount / USD).toFixed(2)} USDC was added to your balance.`)
         credited++
         if (target === uid) mine += amount
+        try { await depositMissions(s, target, amount) } catch { /* the deposit is credited; the mission is best effort */ }
         if (senders.length === 1) {
           const w = senders[0]
           if (!(await soft(`depositWallets/${w}`))) {
@@ -1057,8 +1309,13 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       const locked = await s.read(`postLocked/${pid}`)
       if (!locked) fail("That post could not be opened.")
       if (post.authorId !== uid) {
-        const bal = await holdOf(s, me, post.gateMint)
-        if (bal < (post.gateMin ?? 1)) fail(`Hold at least ${post.gateMin ?? 1} $${post.gateSymbol} to read this. You hold ${bal}.`)
+        // Once unlocked it stays unlocked for that user, even if they later sell the token.
+        const had = await s.read(`unlocks/${uid}/list/${pid}`)
+        if (!had) {
+          const bal = await holdOf(s, me, post.gateMint)
+          if (bal < (post.gateMin ?? 1)) fail(`Hold at least ${post.gateMin ?? 1} $${post.gateSymbol} to read this. You hold ${bal}.`)
+          s.put(`unlocks/${uid}/list/${pid}`, { at: s.now })
+        }
       }
       return { text: String(locked.text) }
     }
@@ -1111,15 +1368,195 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       const amt = Math.floor(Number(dep.amount) || 0)
       await s.move(String(dep.userId), "deposit_fix", -amt, "available", "Deposit reversed by admin", String(dep.sig ?? ""))
       s.put(`deposits/${key}`, { userId: "dust", sig: String(dep.sig ?? key), amount: amt, from: String(dep.from ?? ""), at: Number(dep.at) || now })
+      s.put(`depositSeen/${key}`, { at: now })
       s.audit("reverseDeposit", `${dep.userId} ${amt} ${key}`)
       return { message: `Reversed ${(amt / USD).toFixed(2)} USDC.` }
+    }
+    case "statsRefresh": {
+      // Public community counters. Totals only, no names; recomputed at most every 10 minutes.
+      const st = await s.read("stats/global")
+      if (st && now - Number(st.at ?? 0) < 600) return { message: "Fresh." }
+      const rows = await s.list("users", { limit: 5000 })
+      const day = 86400
+      const days: number[] = Array(14).fill(0)
+      let members = 0, verified = 0
+      for (const r of rows) {
+        if (r._key === ADMIN) continue
+        members++
+        if (r.verified) verified++
+        const j = Number(r.joinedAt) || 0
+        const age = Math.floor((now - j) / day)
+        if (j > 0 && age >= 0 && age < 14) days[age]++
+      }
+      s.put("stats/global", { users: members, verified, d1: days[0], d7: days.slice(0, 7).reduce((n, x) => n + x, 0), days: days.join(","), at: now })
+      return { message: "Updated." }
+    }
+    case "duelCreate": {
+      const stake = num(d.stake, USD, 25 * USD, "Stake (1 to 25 USDC)")
+      const topic = clean(d.topic, 120)
+      const oppName = clean(d.opponent, 16).toLowerCase()
+      let targetId = "", targetName = ""
+      if (oppName) {
+        const claim = await s.read(`usernames/${oppName}`)
+        const tu = claim?.ownerUserId ? await s.read(`users/${claim.ownerUserId}`) : null
+        if (!tu) fail("No creator with that username.")
+        if (String(claim.ownerUserId) === uid) fail("You cannot challenge yourself.")
+        targetId = String(claim.ownerUserId); targetName = String(tu.username)
+      }
+      await s.release(uid)
+      const w = await s.wallet(uid)
+      if (stake > w.available) fail(`Not enough balance. You have ${(w.available / USD).toFixed(2)} USDC.`)
+      const id = s.id("d")
+      await s.move(uid, "duel_stake", -stake, "available", "Duel stake", id)
+      const en = entryFrom(uid, d)
+      s.put(`duels/${id}`, { creatorId: uid, creatorName: me.username, topic, stake, targetId, targetName, challengerId: "", challengerName: "", status: "open", openUntil: now + 86400, endsAt: 0, createdAt: now, winnerId: "", a: 0, b: 0, votes: 0, fee: 0, ...(en ? { imgA: en.url, capA: en.cap } : {}) })
+      if (targetId) s.note(targetId, "duel", `${me.username} challenged you to a duel for ${(stake / USD).toFixed(2)} USDC each.`, "duels")
+      await bump(s, uid, "duelplay")
+      return { duelId: id, message: "Challenge posted. Your stake is held until the duel ends." }
+    }
+    case "duelAccept": {
+      const id = clean(d.id, 80), du = await s.read(`duels/${id}`)
+      if (!du || du.status !== "open") fail("This challenge is no longer open.")
+      if (now > du.openUntil) fail("This challenge has expired.")
+      if (du.creatorId === uid) fail("You cannot accept your own challenge.")
+      if (du.targetId && du.targetId !== uid) fail("This challenge is for another creator.")
+      await s.release(uid)
+      const w = await s.wallet(uid)
+      if (du.stake > w.available) fail(`Not enough balance. You need ${(du.stake / USD).toFixed(2)} USDC to match the stake.`)
+      await s.move(uid, "duel_stake", -du.stake, "available", "Duel stake", id)
+      const en = entryFrom(uid, d)
+      s.put(`duels/${id}`, { ...du, challengerId: uid, challengerName: me.username, status: "live", endsAt: now + 2 * 86400, ...(en ? { imgB: en.url, capB: en.cap } : {}) })
+      s.note(du.creatorId, "duel", `${me.username} accepted your duel. Voting is open for 48 hours.`, "duels")
+      await bump(s, uid, "duelplay")
+      return { message: "Duel accepted. Voting is open for 48 hours." }
+    }
+    case "adminDuelExtend": {
+      if (!isAdmin) fail("Admins only.")
+      const id = clean(d.id, 80), du = await s.read(`duels/${id}`)
+      if (!du || du.status !== "live") fail("Only a live duel can be extended.")
+      s.put(`duels/${id}`, { ...du, endsAt: Number(d.endsAt) || du.endsAt })
+      return { message: "Extended." }
+    }
+    case "duelEntry": {
+      const id = clean(d.id, 80), du = await s.read(`duels/${id}`)
+      if (!du || (du.status !== "open" && du.status !== "live")) fail("This duel is not open.")
+      const side = uid === du.creatorId ? "A" : uid === du.challengerId ? "B" : fail("Only the two creators can upload an entry.")
+      if (du[`img${side}`]) fail("You already uploaded your entry. It cannot be changed.")
+      const en = entryFrom(uid, d)
+      if (!en) fail("Pick a picture first.")
+      s.put(`duels/${id}`, { ...du, [`img${side}`]: en!.url, [`cap${side}`]: en!.cap })
+      return { message: "Entry saved." }
+    }
+    case "duelCancel": {
+      const id = clean(d.id, 80), du = await s.read(`duels/${id}`)
+      if (!du || du.status !== "open") fail("Only an open challenge can be cancelled.")
+      if (du.creatorId !== uid && !isAdmin) fail("Only the creator can cancel.")
+      if ((await s.read(`duelSettled/${id}`))) fail("Already settled.")
+      s.put(`duelSettled/${id}`, { at: now })
+      await s.move(du.creatorId, "duel_refund", du.stake, "available", "Duel cancelled: refunded", id)
+      s.put(`duels/${id}`, { ...du, status: "cancelled" })
+      return { message: "Cancelled. Your stake is back in your balance." }
+    }
+    case "adminDuelDelete": {
+      if (!isAdmin) fail("Admins only.")
+      const id = clean(d.id, 80), du = await s.read(`duels/${id}`)
+      if (!du) fail("Duel not found.")
+      if (du.status !== "cancelled") fail("Only a cancelled duel can be deleted.")
+      s.put(`duels/${id}`, null)
+      return { message: "Deleted." }
+    }
+    case "adminDuelVoid": {
+      if (!isAdmin) fail("Admins only.")
+      const id = clean(d.id, 80), du = await s.read(`duels/${id}`)
+      if (!du || (du.status !== "open" && du.status !== "live")) fail("Only an open or live duel can be removed.")
+      if ((await s.read(`duelSettled/${id}`))) fail("Already settled.")
+      s.put(`duelSettled/${id}`, { at: now })
+      await s.move(du.creatorId, "duel_refund", du.stake, "available", "Duel removed: refunded", id)
+      if (du.status === "live" && du.challengerId) await s.move(du.challengerId, "duel_refund", du.stake, "available", "Duel removed: refunded", id)
+      s.put(`duels/${id}`, { ...du, status: "cancelled" })
+      return { message: "Duel removed and stakes refunded." }
+    }
+    case "duelVote": {
+      if (isAdmin) fail("Admins cannot vote in duels.")
+      const id = clean(d.id, 80)
+      const side = d.side === "a" ? "a" : d.side === "b" ? "b" : fail("Pick a side.")
+      const du = await s.read(`duels/${id}`)
+      if (!du || du.status !== "live" || now >= du.endsAt) fail("Voting is not open for this duel.")
+      if (uid === du.creatorId || uid === du.challengerId) fail("Creators cannot vote in their own duel.")
+      if (await s.read(`duelVotes/${id}/by/${uid}`)) fail("You already voted in this duel.")
+      const eb: any = await s.read(`emos/${uid}`)
+      const held = (Number(eb?.bal) || 0) + (Number(eb?.staked) || 0)
+      const mult = [[1000000, 10], [500000, 8], [250000, 6], [100000, 5], [50000, 4], [10000, 3], [1000, 2], [100, 1.5]].find(([n]) => held >= n)?.[1] ?? 1
+      const w = Math.floor(Math.max(1, Math.sqrt(Math.max(0, Number(me.xp) || 0))) * 100 * mult)
+      s.put(`duelVotes/${id}/by/${uid}`, { side, w, at: now })
+      await bump(s, uid, "duelvote")
+      const prev = await s.list(`duelVotes/${id}/by`, { limit: 5000 })
+      let ta = side === "a" ? w : 0, tb = side === "b" ? w : 0, tn = 1
+      for (const v of prev) { if (v._key === uid) continue; tn++; if (v.side === "a") ta += Number(v.w) || 0; else if (v.side === "b") tb += Number(v.w) || 0 }
+      s.put(`duels/${id}`, { ...du, a: ta, b: tb, votes: tn })
+      return { message: "Vote counted." }
+    }
+    case "duelSettle": {
+      const id = clean(d.id, 80), du = await s.read(`duels/${id}`)
+      if (!du) fail("Duel not found.")
+      if (du.status !== "open" && du.status !== "live") return { message: "Already settled." }
+      if (du.status === "open" ? now <= du.openUntil : now < du.endsAt) return { message: "Not finished yet." }
+      if (await s.read(`duelSettled/${id}`)) return { message: "Already settled." }
+      s.put(`duelSettled/${id}`, { at: now }) // created once; a second settle in the same moment is refused
+      if (du.status === "open") {
+        await s.move(du.creatorId, "duel_refund", du.stake, "available", "Duel not accepted: refunded", id)
+        s.put(`duels/${id}`, { ...du, status: "expired" })
+        s.note(du.creatorId, "duel", "Nobody accepted your challenge. Your stake was refunded.", "duels")
+        return { message: "Expired and refunded." }
+      }
+      const votes = await s.list(`duelVotes/${id}/by`, { limit: 5000 })
+      let a = 0, b = 0
+      for (const v of votes) { if (v.side === "a") a += Number(v.w) || 0; else if (v.side === "b") b += Number(v.w) || 0 }
+      const pot = du.stake * 2
+      if (a === b) {
+        await s.move(du.creatorId, "duel_refund", du.stake, "available", "Duel tied: refunded", id)
+        await s.move(du.challengerId, "duel_refund", du.stake, "available", "Duel tied: refunded", id)
+        s.put(`duels/${id}`, { ...du, status: "tie", a, b, votes: votes.length })
+        s.note(du.creatorId, "duel", "Your duel ended in a tie. Both stakes were refunded.", "duels")
+        s.note(du.challengerId, "duel", "Your duel ended in a tie. Both stakes were refunded.", "duels")
+        return { message: "Tie. Both stakes refunded." }
+      }
+      const fee = feeFor(pot, 1000)
+      const winnerId = a > b ? du.creatorId : du.challengerId
+      const loserId = a > b ? du.challengerId : du.creatorId
+      await s.move(winnerId, "duel_win", pot - fee, "available", "Duel won", id)
+      const pool = await loadPool(s)
+      pool.revenue += fee
+      savePool(s, pool)
+      s.put(`duels/${id}`, { ...du, status: "done", winnerId, a, b, votes: votes.length, fee })
+      s.note(winnerId, "duel", `You won the duel and ${((pot - fee) / USD).toFixed(2)} USDC was added to your balance.`, "duels")
+      s.note(loserId, "duel", "You lost the duel. Better luck next time.", "duels")
+      return { message: "Duel settled." }
+    }
+    case "adminSeenBackfill": {
+      if (!isAdmin) fail("Admins only.")
+      const rows = await s.list("deposits", { limit: 1000 })
+      let n = 0
+      for (const r of rows) { if (r.userId && r.userId !== "unmatched") { s.put(`depositSeen/${r._key}`, { at: now }); n++ } }
+      return { message: `Marked ${n} deposits as handled.` }
     }
     case "adminClearUnmatched": {
       if (!isAdmin) fail("Admins only.")
       const rows = await s.list("deposits", { filter: { userId: "unmatched" }, limit: 100 })
+      for (const r of rows) s.put(`depositSeen/${r._key}`, { at: now })
       for (const r of rows) s.put(`deposits/${r._key}`, { userId: "dust", sig: String(r.sig ?? r._key), amount: Math.floor(Number(r.amount) || 0), from: String(r.from ?? ""), at: Number(r.at) || now })
       s.audit("clearUnmatched", String(rows.length))
       return { cleared: rows.length, message: `Cleared ${rows.length} unmatched deposits.` }
+    }
+    case "adminGrantXp": {
+      if (!isAdmin) fail("Admins only.")
+      const to = clean(d.userId, 64), xp = Math.floor(Number(d.xp))
+      if (!(xp > 0) || xp > 10000) fail("XP must be between 1 and 10000.")
+      if (!(await s.read(`users/${to}`))) fail("No such user.")
+      await giveXpTo(s, to, xp)
+      s.note(to, "mission", `+${xp} XP was added to your account for a mission that did not count.`, "missions")
+      s.audit("grantXp", `${to} ${xp} ${clean(d.note, 80)}`)
+      return { message: `Gave ${xp} XP.` }
     }
     case "adminCreditDeposit": {
       if (!isAdmin) fail("Admins only.")
@@ -1131,14 +1568,32 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       if (seen && seen.userId !== "unmatched" && seen.userId !== "dust") fail("That deposit was already credited.")
       const tx = await helius(s, "getTransaction", [sig, { encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 0 }], sig)
       if (!tx || tx.meta?.err) fail("That transaction failed or is not confirmed.")
-      const bal = (arr: any[]) => arr.filter((b) => b.owner === cfg.treasury && b.mint === USDC_MINT).reduce((n, b) => n + Number(b.uiTokenAmount?.amount ?? 0), 0)
+      // Early deposits (December 11) went to the wallet that now pays USDC withdrawals: an admin can credit those with owner "payout".
+      const rcv = d.owner === "payout" ? "8MdVyqVW3B71EGYMT3DCThLdBDRniirssKGtWJhNUZ4k" : cfg.treasury
+      const bal = (arr: any[]) => arr.filter((b) => b.owner === rcv && b.mint === USDC_MINT).reduce((n, b) => n + Number(b.uiTokenAmount?.amount ?? 0), 0)
       const amount = bal(tx.meta?.postTokenBalances ?? []) - bal(tx.meta?.preTokenBalances ?? [])
       if (!(amount > 0) || amount > 1000 * USD) fail("No valid USDC reached the treasury in that transaction.")
+      if ((await s.list(`ledger/${to}/items`, { filter: { ref: sig }, limit: 1 })).length > 0) fail("That user was already credited for this transaction.")
       await s.move(to, "deposit", amount, "available", "USDC deposit", sig)
+      s.put(`depositSeen/${key}`, { at: now })
       s.put(`deposits/${key}`, { userId: to, sig, amount, at: now })
       s.note(to, "deposit", `${(amount / USD).toFixed(2)} USDC was added to your balance.`)
+      try { await depositMissions(s, to, amount) } catch { /* best effort */ }
       s.audit("creditDeposit", `${to} ${amount} ${key}`)
       return { message: `Credited ${(amount / USD).toFixed(2)} USDC.` }
+    }
+    case "walletOwner": {
+      const addr = clean(d.address, 64)
+      if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(addr)) fail("Not a wallet address.")
+      let u: any = (await s.list("users", { filter: { address: addr }, limit: 1 }))[0]
+      if (!u) { const w: any = (await s.list("withdrawals", { filter: { address: addr }, limit: 1 }))[0]; if (w?.userId) u = await s.read(`users/${w.userId}`) }
+      if (!u) { const dw: any = await s.read(`depositWallets/${addr}`); if (dw?.userId) u = await s.read(`users/${dw.userId}`) }
+      return { username: String(u?.username ?? ""), avatar: String(u?.avatar ?? "") }
+    }
+    case "soearnWallets": {
+      let payout = ""
+      try { payout = b58enc((await payoutKey(s)).pub) } catch { /* payouts not set up */ }
+      return { treasury: String(cfg.treasury ?? ""), payout, usdcPayout: "8MdVyqVW3B71EGYMT3DCThLdBDRniirssKGtWJhNUZ4k" }
     }
     case "rpc": {
       const ALLOW = ["getEpochInfo", "getSlot", "getBlockTime", "getBlockHeight", "getFeeForMessage", "getMultipleAccounts", "getMinimumBalanceForRentExemption", "getLatestBlockhash", "getTokenAccountBalance", "getBalance", "getTokenAccountsByOwner", "getAccountInfo", "getSignatureStatuses", "sendTransaction", "getSignaturesForAddress", "getTransaction"]
@@ -1156,6 +1611,17 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
         o = o.result
       }
       return { result: o ?? null }
+    }
+    case "walletSnapshot": {
+      // SOL balance and both token programs in ONE call (was three separate calls every refresh).
+      const addr = clean(d.address, 44)
+      if (!SOL_ADDR.test(addr)) fail("That is not a Solana wallet address.")
+      const [bal, a1, a2] = await Promise.all([
+        helius(s, "getBalance", [addr], `ws${addr}`),
+        helius(s, "getTokenAccountsByOwner", [addr, { programId: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" }, { encoding: "jsonParsed" }], `ws1${addr}`),
+        helius(s, "getTokenAccountsByOwner", [addr, { programId: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb" }, { encoding: "jsonParsed" }], `ws2${addr}`),
+      ])
+      return { sol: Number(bal?.value ?? 0), t1: a1?.value ?? [], t2: a2?.value ?? [] }
     }
     case "faucet": {
       if (!cfg.faucet) fail("Test credits are switched off.")
@@ -1220,8 +1686,9 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
         if (!norm) norm = text.slice(0, 160)
         let ph = 5381
         for (let i = 0; i < norm.length; i++) ph = ((ph << 5) + ph + norm.charCodeAt(i)) >>> 0
-        if (await s.read(`commentHashes/${uid}/h/p${ph}`)) fail("You already posted this. Share something new.")
-        s.put(`commentHashes/${uid}/h/p${ph}`, { at: now })
+        const seenP = await s.read(`commentHashes/${uid}/h/p${ph}`)
+        if (seenP && !isAdmin) fail("You already posted this. Share something new.")
+        if (!seenP) s.put(`commentHashes/${uid}/h/p${ph}`, { at: now })
       }
       if (!isAdmin) {
         const todays = await s.list("posts", { filter: { authorId: uid, createdAt: { $gte: dayOf(now) * 86400 } }, limit: MAX_POSTS_DAY })
@@ -1249,6 +1716,7 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
         s.put(`postLocked/${postId}`, { authorId: uid, text, version: 1 })
       }
       s.put(`posts/${postId}`, { ...(poll ?? {}), authorId: uid, authorName: me.username, avatar: me.avatar, text: gate ? `🔒 Holders-only post. Hold ${gate.min} $${gate.sym} to read it.` : text, ...(gate ? { gateMint: gate.mint, gateSymbol: gate.sym, gateMin: gate.min } : {}), createdAt: now, likes: 0, comments: 0, views: 0, eligibleViews: 0, ...imgs, version: 1 })
+      if (text) await mentionNotify(s, text, me.username, uid, postId, "a post")
       s.put(`users/${uid}`, { ...me, posts: (me.posts ?? 0) + 1, lastPostAt: now, ...lvSnap(me), xp: (me.xp ?? 0) + 5, level: levelFor((me.xp ?? 0) + 5, { ...me, ...lvSnap(me) }), version: me.version + 1 })
       await bump(s, uid, "post")
       return { postId }
@@ -1286,7 +1754,7 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       s.put(`posts/${tid}`, { ...orig, reposts: (orig.reposts ?? 0) + 1, version: orig.version + 1 })
       s.put(`users/${uid}`, { ...me, lastPostAt: now, version: me.version + 1 })
       if (text) await bump(s, uid, "post")
-      if (orig.authorId !== uid) s.note(orig.authorId, "repost", `${me.username} ${text ? "quoted" : "reposted"} your post`, "feed")
+      if (orig.authorId !== uid) s.note(orig.authorId, "repost", `${me.username} ${text ? "quoted" : "reposted"} your post`, `p/${text ? postId : tid}`)
       return { postId, message: text ? "Quote posted." : "Reposted." }
     }
     case "emosBackfill": {
@@ -1346,10 +1814,13 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       if (!pk) fail("Pick a pack.")
       const e = await emosGet(s, uid)
       const earned = emosSettle(e, now)
-      const u = crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296
-      const prize = pk.min + Math.floor((pk.max - pk.min) * u * u)
-      const pos = (prize - pk.min) / (pk.max - pk.min)
-      const rarity = pos >= 0.95 ? "Legendary" : pos >= 0.8 ? "Epic" : pos >= 0.5 ? "Rare" : "Common"
+      const rnd = crypto.getRandomValues(new Uint32Array(2))
+      const roll = rnd[0] / 4294967296, inBand = rnd[1] / 4294967296
+      // Rarity odds: Common 80%, Rare 12%, Epic 6%, Legendary 2%. Bands are 1x-2.5x, 2.5x-5x, 5x-7.5x, 7.5x-10x of the pack's minimum.
+      const bands: [string, number, number][] = [["Common", 1, 2.5], ["Rare", 2.5, 5], ["Epic", 5, 7.5], ["Legendary", 7.5, 10]]
+      const bi = roll < 0.8 ? 0 : roll < 0.92 ? 1 : roll < 0.98 ? 2 : 3
+      const [rarity, lo, hi] = bands[bi]
+      const prize = Math.floor(pk.min * lo + pk.min * (hi - lo) * inBand)
       await emosDist(s, prize)
       await s.move(uid, "pack", -pk.price, "available", `${pk.name} EMOS pack`, tier)
       const pool = await loadPool(s); pool.revenue += pk.price; savePool(s, pool)
@@ -1425,6 +1896,21 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       if (isAdmin && post.authorId !== uid) s.audit("removePost", `${d.postId} by ${post.authorName}`)
       return { message: "Post removed." }
     }
+    case "deleteComment": {
+      const pid = clean(d.postId, 80)
+      const cid = clean(d.commentId, 80)
+      const c = await s.read(`comments/${pid}/list/${cid}`)
+      if (!c) fail("That reply is gone.")
+      if (c.authorId !== uid && !isAdmin) fail("Only the author can delete a reply.")
+      const rows: any[] = await s.list(`comments/${pid}/list`, { limit: 300 })
+      const gone = new Set<string>([cid])
+      for (let grew = true; grew;) { grew = false; for (const r of rows) { const id = r._id ?? r.id; if (r.replyTo && gone.has(r.replyTo) && !gone.has(id)) { gone.add(id); grew = true } } }
+      for (const id of gone) s.put(`comments/${pid}/list/${id}`, null)
+      const post = await s.read(`posts/${pid}`)
+      if (post) s.put(`posts/${pid}`, { ...post, comments: Math.max(0, (post.comments ?? 0) - gone.size), version: post.version + 1 })
+      if (isAdmin && c.authorId !== uid) s.audit("removeComment", `${pid}/${cid} by ${c.authorName}`)
+      return { message: "Reply deleted." }
+    }
     case "like": {
       const pid = clean(d.postId, 80)
       const post = await s.read(`posts/${pid}`)
@@ -1433,7 +1919,7 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       const had = await s.read(key)
       s.put(key, had ? null : { at: now })
       s.put(`posts/${pid}`, { ...post, likes: Math.max(0, post.likes + (had ? -1 : 1)), version: post.version + 1 })
-      if (!had && post.authorId !== uid) s.note(post.authorId, "like", `${me.username} liked your post`, "feed")
+      if (!had && post.authorId !== uid) s.note(post.authorId, "like", `${me.username} liked your post`, `p/${pid}`)
       if (!had) await ocCount(s, me, post, "like", pid)
       return { liked: !had }
     }
@@ -1444,7 +1930,7 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       const key = `commentLikes/${pid}/list/${cid}_${uid}`
       const had = await s.read(key)
       s.put(key, had ? null : { cid, uid, at: now })
-      if (!had && c.authorId !== uid) s.note(c.authorId, "like", `${me.username} liked your reply`, "feed")
+      if (!had && c.authorId !== uid) s.note(c.authorId, "like", `${me.username} liked your reply`, `p/${pid}`)
       return { liked: !had }
     }
     case "bookmark": {
@@ -1462,7 +1948,10 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       const key = `follows/${uid}/list/${other}`
       const had = await s.read(key)
       s.put(key, had ? null : { name: them.username, at: now })
-      s.put(`followers/${other}/list/${uid}`, had ? null : { name: me.username, at: now })
+      // Remember the very first follow: unfollowing and following again later never counts as a new follower.
+      const ever = had ? null : await s.read(`followEver/${other}/list/${uid}`)
+      if (!had && !ever) s.put(`followEver/${other}/list/${uid}`, { at: now })
+      s.put(`followers/${other}/list/${uid}`, had ? null : { name: me.username, at: now, first: ever?.at ?? now })
       s.put(`users/${other}`, { ...them, followers: Math.max(0, them.followers + (had ? -1 : 1)), version: them.version + 1 })
       s.put(`users/${uid}`, { ...me, following: Math.max(0, me.following + (had ? -1 : 1)), version: me.version + 1 })
       if (!had) { s.note(other, "follow", `${me.username} followed you`, "profile"); await bump(s, uid, "follow") }
@@ -1489,6 +1978,7 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       const seenBefore = !issue && !!(await s.read(`commentHashes/${uid}/h/${h}`))
       const cid = s.id("c")
       s.put(`comments/${pid}/list/${cid}`, { authorId: uid, authorName: me.username, avatar: me.avatar, text, at: now, ...(parent ? { replyTo: parentId, replyToName: parent.authorName } : {}) })
+      if (!postIssue(text)) await mentionNotify(s, text, me.username, uid, pid, "a comment")
       s.put(`posts/${pid}`, { ...post, comments: post.comments + 1, version: post.version + 1 })
       // A meaningful comment on someone else's post earns a small reward: long enough, once per post, capped per day.
       let paid = 0
@@ -1508,8 +1998,8 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       }
       if (post.authorId !== uid && post.likes >= 3) await bump(s, uid, "reply")
       // Spam and low-effort comments never notify anyone, so farmers cannot ping people with them.
-      if (!issue && parent && parent.authorId !== uid) s.note(parent.authorId, "comment", `${me.username} replied to your comment`, "feed")
-      if (!issue && post.authorId !== uid && post.authorId !== parent?.authorId) s.note(post.authorId, "comment", parent ? `${me.username} replied in a thread on your post` : `${me.username} commented on your post`, "feed")
+      if (!issue && parent && parent.authorId !== uid) s.note(parent.authorId, "comment", `${me.username} replied to your comment`, `p/${pid}`)
+      if (!issue && post.authorId !== uid && post.authorId !== parent?.authorId) s.note(post.authorId, "comment", parent ? `${me.username} replied in a thread on your post` : `${me.username} commented on your post`, `p/${pid}`)
       giveXp(s, me, 2)
       await bump(s, uid, "comment")
       return { paid, why: paid || !mayEarn ? "" : why }
@@ -1521,52 +2011,87 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       const pr = await s.read(`presence/${uid}`)
       let secs = pr && pr.day === day ? pr.secs : 0
       let tabs: string[] = pr && pr.day === day ? String(pr.tabs).split(",").filter(Boolean) : []
-      if (pr && pr.day === day && now - pr.last <= 240) secs += Math.min(now - pr.last, 150)
+      if (pr && pr.day === day && now - pr.last <= 780) secs += Math.min(now - pr.last, 660)
       if (!tabs.includes(tab) && tabs.length < 12) tabs.push(tab)
+      const visited: Record<string, number> = {}
+      if (d.visited && typeof d.visited === "object") for (const [k, n] of Object.entries(d.visited as Record<string, unknown>).slice(0, 12)) { const key = k.replace(/[^a-z0-9_-]/gi, "").slice(0, 20); if (key) { visited[key] = Math.min(Number(n) || 1, 50); if (!tabs.includes(key) && tabs.length < 12) tabs.push(key) } }
       s.put(`presence/${uid}`, { day, secs, tabs: tabs.join(","), last: now })
       // Daily usage record for the admin dashboard: pages opened and actions used.
       const parse = (v: unknown) => { const m: Record<string, number> = {}; for (const x of String(v ?? "").split(",")) { const [k, n] = x.split(":"); if (k) m[k] = Number(n) || 0 } return m }
       const act = await s.read(`activity/${day}/by/${uid}`)
       const pages = parse(act?.pages), acts = parse(act?.acts)
       if (d.nav) pages[tab] = (pages[tab] ?? 0) + 1
+      for (const [k, n] of Object.entries(visited)) pages[k] = (pages[k] ?? 0) + n
       if (d.clicks && typeof d.clicks === "object") for (const [k, n] of Object.entries(d.clicks as Record<string, unknown>).slice(0, 15)) { const key = k.replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24); if (key) acts[key] = (acts[key] ?? 0) + Math.min(Math.max(Number(n) || 0, 0), 50) }
       const enc = (m: Record<string, number>) => Object.entries(m).slice(0, 40).map(([k, n]) => `${k}:${n}`).join(",")
       s.put(`activity/${day}/by/${uid}`, { first: act?.first ?? now, last: now, secs, pages: enc(pages), acts: enc(acts) })
       return { qualified: secs >= VIEWER_SECS && tabs.length >= VIEWER_TABS, secs, tabs: tabs.length }
     }
     case "view": {
-      // Every view counts toward the post's total, once per viewer per half hour (the author's own views too).
-      // Only a viewer's first qualifying view of a post can earn the creator money.
-      const pid = clean(d.postId, 80)
-      const post = await s.read(`posts/${pid}`)
-      if (!post) return {}
-      const own = post.authorId === uid
-      if (!own) await ocCount(s, me, post, "view", pid)
-      const key = `postViews/${pid}/by/${uid}`
-      const prev = await s.read(key)
-      const recount = !prev || now - (prev.at ?? 0) >= 1800
-      // Low-effort or promotional posts still count as views but never earn the creator money.
-      const canPay = !own && (!prev || prev.paid === false) && !postIssue(String(post.text ?? ""))
-      let paid = prev ? prev.paid !== false : false
-      if (canPay) {
-        // A genuine viewer has spent 5+ minutes of active time today and explored other tabs.
-        const pr = await s.read(`presence/${uid}`)
-        const eligible = !!pr && pr.day === dayOf(now) && pr.secs >= VIEWER_SECS && String(pr.tabs).split(",").filter(Boolean).length >= VIEWER_TABS
-        if (eligible && cfg.viewRate > 0) {
-          const today = await s.list(`accruals/${post.authorId}/list`, { filter: { kind: "view", at: { $gte: dayOf(now) * 86400 } }, limit: cfg.dailyViewCap })
-          // One viewer can only pay the same creator a few times a day, which stops rings of accounts feeding each other.
-          const fromThis = today.filter((r) => String(r._key ?? "").endsWith(`_${uid}`)).length
-          if (today.length < cfg.dailyViewCap && fromThis < MAX_VIEWS_PER_PAIR) {
-            paid = true
-            s.put(`accruals/${post.authorId}/list/view_${pid}_${uid}`, { kind: "view", amount: cfg.viewRate, ref: pid, at: now, claimed: false })
-          }
-        }
+      const r = await doView(s, me, uid, clean(d.postId, 80))
+      return r ?? {}
+    }
+    case "viewBatch": {
+      // Posts a person scrolled past, sent together instead of one call per post.
+      const ids = [...new Set((Array.isArray(d.postIds) ? d.postIds : []).map((x: unknown) => clean(x, 80)).filter(Boolean))].slice(0, 12)
+      const posts = await Promise.all(ids.map((i) => s.read(`posts/${i}`)))
+      const prevs = await Promise.all(ids.map((i) => s.read(`postViews/${i}/by/${uid}`)))
+      const unpaid: string[] = []
+      for (let i = 0; i < ids.length; i++) {
+        const r = await doView(s, me, uid, ids[i], { post: posts[i] ?? null, prev: prevs[i] ?? null })
+        if (r && r.paid === false) unpaid.push(ids[i])
       }
-      const newlyPaid = canPay && paid
-      if (!recount && !newlyPaid) return { paid }
-      s.put(key, { at: recount ? now : prev.at, paid })
-      s.put(`posts/${pid}`, { ...post, views: post.views + (recount ? 1 : 0), eligibleViews: post.eligibleViews + (newlyPaid ? 1 : 0), version: post.version + 1 })
-      return { paid }
+      return { unpaid }
+    }
+    case "dmSend": {
+      const to = clean(d.to, 80)
+      const text = clean(d.text, 500)
+      if (!to || to === uid) fail("Pick someone else to message.")
+      if (text.length < 1) fail("Write a message first.")
+      if (LINK.test(text) || /(^|\s)(www\.|t\.me|[a-z0-9-]+\.(com|io|xyz|fun|app|org|net|co|me|gg|sol|link|ly))(\/|\s|$)/i.test(text)) fail("Links are not allowed in messages.")
+      if (/[1-9A-HJ-NP-Za-km-z]{32,44}/.test(text)) fail("Wallet addresses cannot be sent in messages.")
+      const [them, blockedByThem, iBlocked, iFollow, theyFollow, stat] = await Promise.all([
+        s.read(`users/${to}`), s.read(`dmBlocks/${to}/list/${uid}`), s.read(`dmBlocks/${uid}/list/${to}`),
+        s.read(`follows/${uid}/list/${to}`), s.read(`follows/${to}/list/${uid}`), s.read(`dmStat/${uid}`),
+      ])
+      if (!them) fail("User not found.")
+      if (iBlocked) fail("You blocked this person. Unblock them to send a message.")
+      if (blockedByThem) fail("You cannot message this person.")
+      const verifiedMe = me.verified && me.badge && (!me.badgeUntil || me.badgeUntil > now)
+      if (!isAdmin && !verifiedMe && !(iFollow && theyFollow)) fail("You can message people who follow you back, or once you are verified.")
+      const day = dayOf(now)
+      const used = stat && stat.day === day ? stat.n : 0
+      if (!isAdmin && used >= 30) fail("You have reached today's message limit (30). Try again tomorrow.")
+      s.put(`dmStat/${uid}`, { day, n: used + 1 })
+      const mid = s.id("m")
+      const msg = { from: uid, text, at: now }
+      s.put(`dmMsgs/${uid}/with/${to}/list/${mid}`, msg)
+      s.put(`dmMsgs/${to}/with/${uid}/list/${mid}`, msg)
+      const theirInbox = await s.read(`dmInbox/${to}/list/${uid}`)
+      s.put(`dmInbox/${uid}/list/${to}`, { name: them.username, last: text.slice(0, 80), at: now, unread: 0, mine: true })
+      s.put(`dmInbox/${to}/list/${uid}`, { name: me.username, last: text.slice(0, 80), at: now, unread: (theirInbox?.unread ?? 0) + 1, mine: false })
+      if (!theirInbox || !theirInbox.unread) s.note(to, "dm", `${me.username} sent you a message`, `messages/${uid}`)
+      return { sent: true }
+    }
+    case "dmRead": {
+      const other = clean(d.userId, 80)
+      const row = await s.read(`dmInbox/${uid}/list/${other}`)
+      if (row && row.unread) s.put(`dmInbox/${uid}/list/${other}`, { ...row, unread: 0 })
+      return {}
+    }
+    case "dmBlock": {
+      const other = clean(d.userId, 80)
+      if (!other || other === uid) fail("Pick someone else.")
+      const had = await s.read(`dmBlocks/${uid}/list/${other}`)
+      s.put(`dmBlocks/${uid}/list/${other}`, had ? null : { at: now })
+      return { blocked: !had, message: had ? "Unblocked." : "Blocked. They can no longer message you." }
+    }
+    case "dmReport": {
+      const other = clean(d.userId, 80)
+      const last = await s.list(`dmMsgs/${uid}/with/${other}/list`, { sort: { at: -1 }, limit: 3 })
+      const quote = last.filter((m) => m.from === other).map((m) => String(m.text).slice(0, 60)).join(" | ")
+      s.put(`reports/${s.id("r")}`, { reporterId: uid, reporterName: me.username, target: `dm:${other}`, reason: `Message report. ${quote}`.slice(0, 200), at: now, status: "open" })
+      return { message: "Thanks. A moderator will review it." }
     }
     case "report": {
       const target = clean(d.target, 120)
@@ -1655,12 +2180,13 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       const score = new Map<string, number>()
       for (const r of a) score.set(r._key, r.pts)
       for (const r of b) if (!score.has(r._key)) score.set(r._key, r.pPts)
-      const top = [...score.entries()].filter(([k, v]) => v >= (last >= 2972 ? 1000 : 100) && k !== ADMIN).sort((x, y) => y[1] - x[1]).slice(0, 10)
+      const mw0 = await mwCfg(s, last, cfg)
+      const top = [...score.entries()].filter(([k, v]) => v >= (last >= 2972 ? mw0.min : 100) && k !== ADMIN).sort((x, y) => y[1] - x[1]).slice(0, 10)
       const rank = top.findIndex(([k]) => k === uid)
-      if (rank < 0) fail("You were not in last week's top 10 (" + (last >= 2972 ? "1,000" : "100") + " points minimum).")
+      if (rank < 0) fail("You were not in last week's top 10 (" + (last >= 2972 ? mw0.min.toLocaleString() : "100") + " points minimum).")
       const key = `mPrize/${uid}/w/${last}`
       if (await s.read(key)) fail("You already claimed last week's prize.")
-      const amount = Math.floor((MISSION_PRIZES[rank] * (cfg.missionPool ?? USD)) / USD)
+      const amount = Math.floor((MISSION_PRIZES[rank] * mw0.pool) / USD)
       const pool = await s.read("config/pool")
       if (!pool || pool.balance < amount + 5_000_000) fail("The prize pool is being topped up. Try again later.")
       s.put(key, { amount, at: now })
@@ -1670,6 +2196,38 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       const mw = await s.read(`mwins/${uid}`)
       s.put(`mwins/${uid}`, { gold: (mw?.gold ?? 0) + (rank === 0 ? 1 : 0), silver: (mw?.silver ?? 0) + (rank === 1 ? 1 : 0), bronze: (mw?.bronze ?? 0) + (rank === 2 ? 1 : 0), version: (mw?.version ?? 0) + 1 })
       autoPost(s, uid, me, `🏆 @${me.username} placed #${rank + 1} on the weekly SoEarn mission board and won ${(amount / 1e6).toFixed(2)} $USDC.\n\nFinish daily missions, open chests, climb the board. New week, new prizes.`)
+      return { rank: rank + 1, amount, message: `Prize added: ${(amount / 1e6).toFixed(2)} USDC. Collect it in Earn.` }
+    }
+    case "creatorBoardRefresh": {
+      const m = monthOf(now)
+      const [cur, prev] = await Promise.all([s.read(`cboard/${m}`), s.read(`cboard/${m - 1}`)])
+      if (!prev?.final) await cbCompute(s, m - 1, true, cfg)
+      let old = false
+      try { const r0 = JSON.parse(cur?.rows ?? "[]")[0]; old = !!r0 && r0.pp === undefined } catch { old = true }
+      if (!cur || old || now - cur.at > 3600) await cbCompute(s, m, false, cfg)
+      return {}
+    }
+    case "creatorPrizeClaim": {
+      const m = monthOf(now) - 1
+      const doc = await s.read(`cboard/${m}`)
+      if (!doc?.final) fail("Last month's board is not ready yet. Open the Creators tab and try again in a moment.")
+      let rows: any[] = []
+      try { rows = JSON.parse(doc.rows) } catch { rows = [] }
+      const top = rows.filter((r) => r.u !== ADMIN && r.s >= doc.min && r.s > 0).slice(0, 10)
+      const rank = top.findIndex((r) => r.u === uid)
+      if (rank < 0) fail("You were not in last month's top 10 on the Creators board.")
+      const days = cfg.cbWindow ?? 14
+      const until = monthStart(m + 1) + days * 86400
+      if (now > until) fail(`The ${days}-day claim window for last month's prize has closed.`)
+      if (!activeVer(me, now)) fail("Verify your account to claim your Creators prize.")
+      const key = `cPrize/${uid}/m/${m}`
+      if (await s.read(key)) fail("You already claimed last month's prize.")
+      const amount = Math.floor((CB_SPLIT[rank] * doc.pool) / 100)
+      const pool = await s.read("config/pool")
+      if (!pool || pool.balance < amount + 5_000_000) fail("The prize pool is being topped up. Try again later.")
+      s.put(key, { amount, at: now })
+      s.put(`accruals/${uid}/list/cprize_${m}`, { kind: "creator", amount, ref: `cprize${m}`, at: now, claimed: false })
+      s.note(uid, "reward", `You placed #${rank + 1} on last month's Creators board: ${(amount / 1e6).toFixed(2)} USDC added to Earn`, "earn")
       return { rank: rank + 1, amount, message: `Prize added: ${(amount / 1e6).toFixed(2)} USDC. Collect it in Earn.` }
     }
     case "creatorJoin": {
@@ -1736,48 +2294,216 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
     case "ocCheck": {
       const st = await ocStats(s, uid, me, cfg)
       const member = await s.read(`ocMembers/${uid}`)
+      const bnd: any = await s.read(`ocBanned/${uid}`)
+      const pnd: any = await s.read(`ocPending/${uid}`)
       const wk = weekOf(now)
       const pay = await s.list(`ocPay/${uid}/w`, { limit: 12 })
-      return { on: cfg.ocOn, joined: !!member, ...st, need: { followers: cfg.ocFollowers, views: cfg.ocViews, posts: cfg.ocPosts, min: cfg.ocMin }, pool: cfg.ocPool, week: wk, weekEnds: (wk * 7 - 3 + 7) * 86400, pay: pay.map((x) => ({ week: x.week, amount: x.amount, score: x.score, status: x.status, releaseAt: x.releaseAt })) }
+      return { on: cfg.ocOn, pending: !!(pnd && pnd.on === 1) && !member, joined: !!member && activeVer(me, now) && !(bnd && bnd.on === 1), ...st, score: st.week, need: { followers: cfg.ocFollowers, views: cfg.ocViews, posts: cfg.ocPosts, min: cfg.ocMin }, pool: cfg.ocPool, week: wk, weekEnds: (wk * 7 - 3 + 7) * 86400, pay: pay.map((x) => ({ week: x.week, amount: x.amount, score: x.score, status: x.status, releaseAt: x.releaseAt })) }
     }
     case "ocJoin": {
       if (!cfg.ocOn) fail("Original Content Rewards are closed right now.")
       if (!d.accept || !d.adult) fail("Confirm that you are 18 or older and accept the rules.")
+      { const bn: any = await s.read(`ocBanned/${uid}`); if (bn && bn.on === 1) fail("You cannot join this program.") }
       if (await s.read(`ocMembers/${uid}`)) return { message: "You are already in." }
       const st = await ocStats(s, uid, me, cfg)
       if (!st.ok) fail("You do not meet all the requirements yet.")
-      s.put(`ocMembers/${uid}`, { at: now, version: 1 })
-      return { message: "You are in. Post original content and earn from verified engagement." }
+      if (isAdmin) { s.put(`ocMembers/${uid}`, { at: now, version: 1 }); return { message: "You are in." } }
+      const pj: any = await s.read(`ocPending/${uid}`)
+      if (pj && pj.on === 1) return { message: "Your request is waiting for approval." }
+      s.put(`ocPending/${uid}`, { at: now, on: 1, version: (pj?.version ?? 0) + 1 })
+      return { message: "Request sent. You will be in once it is approved." }
     }
     case "ocSettle": {
       if (!isAdmin) fail("Admins only.")
       const wk = Math.floor(num(d.week ?? weekOf(now) - 1, 0, 100000, "week"))
       if (wk >= weekOf(now) && !d.force) fail("Wait until that week has ended.")
       if (await s.read(`ocDone/${wk}`)) fail("That week was already settled.")
-      const rows = await s.list(`ocWeek/${wk}/u`, { limit: 300 })
-      const q: { uid: string; score: number }[] = []
+      const r = await ocSettleWeek(s, wk, cfg, now)
+      return { message: `Settled week ${wk}: ${r.n} creators, ${(r.paid / USD).toFixed(2)} USDC.` }
+    }
+    case "ocAuto": {
+      // Settles last week by itself the first time anyone opens the program after the week ends.
+      if (!cfg.ocAuto || !cfg.ocOn) return {}
+      const wk = weekOf(now) - 1
+      if (wk < 1 || (await s.read(`ocDone/${wk}`))) return {}
+      const r = await ocSettleWeek(s, wk, cfg, now)
+      return { settled: wk, n: r.n }
+    }
+    case "adminOcList": {
+      if (!isAdmin) fail("Admins only.")
+      const wk = weekOf(now)
+      const rows = await s.list("ocMembers", { limit: 150 })
+      const members = await Promise.all(rows.map(async (r) => {
+        const u = String(r._key ?? "").split("/").pop() ?? ""
+        const [usr, w, ban, pay] = await Promise.all([s.read(`users/${u}`), s.read(`ocWeek/${wk}/u/${u}`), s.read(`ocBanned/${u}`), s.list(`ocPay/${u}/w`, { limit: 6 })])
+        return { uid: u, username: usr?.username ?? "", verified: activeVer(usr, now), joinedAt: r.at ?? 0, score: w?.score ?? 0, views: w?.views ?? 0, likes: w?.likes ?? 0, replies: w?.replies ?? 0, removed: !!(ban && ban.on === 1), pay: pay.map((x) => ({ week: x.week, amount: x.amount, status: x.status, releaseAt: x.releaseAt })) }
+      }))
+      members.sort((x, y) => y.score - x.score)
+      const prow = (await s.list("ocPending", { limit: 100 })).filter((r: any) => r.on === 1)
+      const pending = await Promise.all(prow.map(async (r: any) => { const u = String(r._key ?? "").split("/").pop() ?? ""; const usr = await s.read(`users/${u}`); return { uid: u, username: usr?.username ?? "", verified: activeVer(usr, now), at: r.at ?? 0 } }))
+      return { members, pending, week: wk, settled: !!(await s.read(`ocDone/${wk - 1}`)) }
+    }
+    case "adminHoldEarnings": {
+      if (!isAdmin) fail("Admins only.")
+      const until = d.until ? Math.floor(num(d.until, now + 60, now + 3650 * 86400, "Release date")) : now + Math.floor(num(d.days ?? 60, 1, 365, "Days")) * 86400
+      const min = Math.floor(num(d.min ?? 1, 0, 1e12, "Minimum"))
+      const cap = Math.min(40, Number(d.max) || 40)
+      const rows = await s.listAll("wallets")
+      let n = 0, total = 0
+      for (const r of rows) {
+        if (n >= cap) break
+        const u = String(r._key ?? "").split("/").pop() ?? ""
+        if (!u || u === ADMIN) continue
+        const w = await s.wallet(u)
+        const earned = w.available - (w.locked ?? 0)
+        const cur = w.hold ?? 0
+        if ((cur > 0 && !(d.topup && earned > cur)) || earned < min || earned <= 0) { s.wallets.delete(u); continue }
+        if (cur > 0) { total += earned - cur; w.hold = earned; w.holdUntil = Math.max(w.holdUntil ?? 0, until); n++; continue }
+        w.hold = earned; w.hspent = 0; w.holdUntil = until
+        n++; total += earned
+        if (d.notify) s.note(u, "reward", `Your earnings of ${(earned / USD).toFixed(2)} USDC are under review. You can use them in the app. They can be withdrawn after ${new Date(until * 1000).toDateString()}.`, "wallet")
+      }
+      s.audit("adminHoldEarnings", `${n} users, ${(total / USD).toFixed(2)} USDC`)
+      return { message: `Held ${(total / USD).toFixed(2)} USDC across ${n} users.`, users: n, more: n >= cap }
+    }
+    case "adminHoldDate": {
+      if (!isAdmin) fail("Admins only.")
+      const until = Math.floor(num(d.until, now + 60, now + 3650 * 86400, "Release date"))
+      const rows = await s.listAll("wallets")
+      let n = 0
+      for (const r of rows) {
+        if (n >= 90) break
+        const u = String(r._key ?? "").split("/").pop() ?? ""
+        if (!u) continue
+        const w = await s.wallet(u)
+        if ((w.hold ?? 0) > 0 && w.holdUntil !== until) { w.holdUntil = until; n++ } else s.wallets.delete(u)
+      }
+      return { message: `Release date set for ${n} users.`, users: n, more: n >= 90 }
+    }
+    case "adminUserSearch": {
+      if (!isAdmin) fail("Admins only.")
+      const q = clean(d.q, 40).replace(/^@/, "").toLowerCase()
+      if (q.length < 2) return { users: [] }
+      const out: { id: string; username: string }[] = []
+      let cursor: string | undefined
+      for (let page = 0; page < 8 && out.length < 8; page++) {
+        const res: any = await s.b.get("users", cursor ? { limit: 1000, cursor } : { limit: 1000 })
+        const rows: any[] = Array.isArray(res) ? res : (res?.data ?? [])
+        for (const r of rows) {
+          const u: any = unwrap(r)
+          const name = String(u.username ?? "")
+          if (name.toLowerCase().includes(q)) { out.push({ id: String(r.id ?? String(r._id ?? "").split("/").pop() ?? ""), username: name }); if (out.length >= 8) break }
+        }
+        cursor = Array.isArray(res) ? undefined : (res?.nextCursor ?? undefined)
+        if (!cursor) break
+      }
+      return { users: out }
+    }
+    case "adminWalletInfo": {
+      if (!isAdmin) fail("Admins only.")
+      const claim: any = await s.read(`usernames/${clean(d.username, 40).replace(/^@/, "").toLowerCase()}`)
+      const u = String(claim?.ownerUserId ?? "")
+      if (!u) fail("User not found.")
+      const w = await s.wallet(u)
+      return { available: w.available, locked: w.locked ?? 0, hold: w.hold ?? 0, spent: w.spent ?? 0, lifetime: w.lifetime, pending: w.pending }
+    }
+    case "adminJoined": {
+      if (!isAdmin) fail("Admins only.")
+      const rows = await s.listAll("users", 12)
+      return { ids: rows.map((r) => String(r._key)), joined: rows.map((r) => Number(r.joinedAt ?? 0)) }
+    }
+    case "userSearch": {
+      const q = clean(d.q, 40).replace(/^@/, "").toLowerCase()
+      if (q.length < 2) return { users: [] }
+      const rows = await s.listAll("users", 12)
+      const hit = rows.filter((r) => String(r.username ?? "").toLowerCase().includes(q))
+      hit.sort((a, b) => {
+        const an = String(a.username).toLowerCase(), bn = String(b.username).toLowerCase()
+        return (Number(bn.startsWith(q)) - Number(an.startsWith(q))) || (Number(b.xp ?? 0) - Number(a.xp ?? 0))
+      })
+      return { users: hit.slice(0, 15).map((r) => ({ id: String(r._key), username: String(r.username), avatar: r.avatar ?? "", verified: !!r.verified, badge: r.badge ?? "" })) }
+    }
+    case "adminHoldSet": {
+      if (!isAdmin) fail("Admins only.")
+      let u = clean(d.userId, 80)
+      if (!u && d.username) {
+        const nm = clean(d.username, 40).replace(/^@/, "").toLowerCase()
+        const claim: any = await s.read(`usernames/${nm}`)
+        u = String(claim?.ownerUserId ?? "")
+        if (!u) fail("User not found.")
+      }
+      if (!u) fail("Pick a user.")
+      const w = await s.wallet(u)
+      const earned = Math.max(0, w.available - (w.locked ?? 0))
+      if (d.until) w.holdUntil = Math.floor(num(d.until, now + 60, now + 3650 * 86400, "Release date"))
+      else if (!(w.hold ?? 0)) fail("Choose a release date.")
+      if (d.amount !== undefined && d.amount !== "" && d.amount !== null) w.hold = Math.min(earned, Math.floor(num(d.amount, 0, 1e12, "Amount")))
+      else if (!(w.hold ?? 0)) w.hold = earned
+      if (!(w.hold ?? 0)) { w.holdUntil = 0; w.hspent = 0 }
+      return { message: w.hold ? `Holding ${(w.hold / USD).toFixed(2)} USDC.` : "Nothing to hold." }
+    }
+    case "adminChainBalances": {
+      if (!isAdmin) fail("Admins only.")
+      const off = Math.max(0, Math.floor(Number(d.offset) || 0)), lim = 100
+      const all = (await s.list("users", { limit: 1000 })).filter((u) => u.address && SOL_ADDR.test(String(u.address)))
+      const rows = all.slice(off, off + lim).map((u) => ({ uid: String(u._key), username: String(u.username ?? ""), address: String(u.address), sol: 0, usdc: 0 }))
+      if (rows.length) {
+        const atas = await Promise.all(rows.map(async (r) => b58enc(await ataOf(b58dec(r.address), USDC_MINT))))
+        const a = await helius(s, "getMultipleAccounts", [rows.map((r) => r.address), { encoding: "jsonParsed" }], `cbs${off}`).catch(() => null)
+        const b = await helius(s, "getMultipleAccounts", [atas, { encoding: "jsonParsed" }], `cbu${off}`).catch(() => null)
+        rows.forEach((r, i) => {
+          r.sol = Number(a?.value?.[i]?.lamports ?? 0) / 1e9
+          r.usdc = Number(b?.value?.[i]?.data?.parsed?.info?.tokenAmount?.uiAmount ?? 0)
+        })
+      }
+      const price = await solPrice(s)
+      return { rows, price: price / 1e6, total: all.length, next: off + lim < all.length ? off + lim : null }
+    }
+    case "adminHoldList": {
+      if (!isAdmin) fail("Admins only.")
+      const rows = await s.listAll("wallets")
+      const held: any[] = []
+      let free = 0
       for (const r of rows) {
         const u = String(r._key ?? "").split("/").pop() ?? ""
-        if (!u || (r.score ?? 0) < cfg.ocMin) continue
-        if (!(await s.read(`ocMembers/${u}`))) continue
-        if (!activeVer(await s.read(`users/${u}`), now)) continue
-        if ((await s.read(`flags/${u}`))?.suspended) continue
-        q.push({ uid: u, score: r.score })
+        const hold = Number(r.hold ?? 0), until = Number(r.holdUntil ?? 0)
+        if (hold > 0 && until > now) held.push({ uid: u, hold, until, available: Number(r.available ?? 0), locked: Number(r.locked ?? 0) })
+        else if (u !== ADMIN && Number(r.available ?? 0) - Number(r.locked ?? 0) > 0) free++
       }
-      q.sort((a, b) => b.score - a.score)
-      const top = q.slice(0, 80)
-      const total = top.reduce((a, x) => a + x.score, 0)
-      let paid = 0
-      for (const x of top) {
-        const share = Math.min(x.score / total, cfg.ocCapPct / 100)
-        const amount = Math.floor((cfg.ocPool * share) / 10000) * 10000
-        if (amount < 10000) continue
-        paid += amount
-        s.put(`ocPay/${x.uid}/w/${wk}`, { week: wk, amount, score: x.score, status: "held", releaseAt: now + 7 * 86400, version: 1 })
-        s.note(x.uid, "reward", `Original Content Rewards: ${(amount / USD).toFixed(2)} USDC for last week. It unlocks in 7 days.`, "creators")
+      const out = await Promise.all(held.map(async (h) => ({ ...h, username: (await s.read(`users/${h.uid}`))?.username ?? h.uid.slice(0, 6) })))
+      out.sort((a, b) => b.hold - a.hold)
+      return { held: out, total: out.reduce((a, h) => a + h.hold, 0), notHeld: free }
+    }
+    case "adminHoldRelease": {
+      if (!isAdmin) fail("Admins only.")
+      const u = clean(d.userId, 80)
+      const w = await s.wallet(u)
+      w.hold = 0; w.hspent = 0; w.holdUntil = 0
+      return { message: "Released." }
+    }
+    case "adminOcDecide": {
+      if (!isAdmin) fail("Admins only.")
+      const u = clean(d.userId, 80)
+      const pj: any = await s.read(`ocPending/${u}`)
+      if (!u || !pj || pj.on !== 1) fail("No request from that user.")
+      s.put(`ocPending/${u}`, { at: now, on: 0, version: pj.version + 1 })
+      if (d.approve) {
+        if (!(await s.read(`ocMembers/${u}`))) s.put(`ocMembers/${u}`, { at: now, version: 1 })
+        s.note(u, "reward", "You are in Original Content Rewards. Post original content and earn from verified engagement.", "hub?tab=original")
+        return { message: "Approved." }
       }
-      s.put(`ocDone/${wk}`, { at: now, n: top.length, total, paid })
-      return { message: `Settled week ${wk}: ${top.length} creators, ${(paid / USD).toFixed(2)} USDC.` }
+      s.note(u, "reward", "Your request to join Original Content Rewards was not approved this time.", "hub?tab=original")
+      return { message: "Declined." }
+    }
+    case "adminOcRemove": {
+      if (!isAdmin) fail("Admins only.")
+      const u = clean(d.userId, 80)
+      if (!u || !(await s.read(`ocMembers/${u}`))) fail("That user is not in the program.")
+      const prev = await s.read(`ocBanned/${u}`)
+      const on = d.restore ? 0 : 1
+      s.put(`ocBanned/${u}`, { at: now, on, version: (prev?.version ?? 0) + 1 })
+      if (on) s.note(u, "reward", "You were removed from Original Content Rewards.", "creators")
+      return { message: on ? "Removed from the program." : "Restored to the program." }
     }
     case "ocCollect": {
       const wk = Math.floor(num(d.week, 0, 100000, "week"))
@@ -1785,10 +2511,14 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       if (!p) fail("Nothing to collect.")
       if (p.status !== "held") fail("This reward is not waiting to unlock.")
       if (now < p.releaseAt) fail("Still in the 7 day hold.")
+      const pool = await loadPool(s)
+      if (pool.balance < p.amount) fail("The reward pool is empty right now. Your reward is safe. Try again later.")
+      pool.balance -= p.amount; pool.paidOut += p.amount
+      savePool(s, pool)
       s.put(`ocPay/${uid}/w/${wk}`, { ...p, status: "paid", version: p.version + 1 })
-      s.put(`accruals/${uid}/list/oc_${wk}`, { kind: "creator", amount: p.amount, ref: `oc${wk}`, at: now, claimed: false })
-      s.note(uid, "reward", `Original Content reward unlocked: ${(p.amount / USD).toFixed(2)} USDC added to Earn.`, "earn")
-      return { message: `${(p.amount / USD).toFixed(2)} USDC added to Earn. Collect it there.` }
+      await s.move(uid, "creator", p.amount, "available", `Original Content Rewards, week ${wk}`, `oc${wk}`)
+      s.note(uid, "reward", `Original Content reward unlocked: ${(p.amount / USD).toFixed(2)} USDC added to your balance.`, "wallet")
+      return { message: `${(p.amount / USD).toFixed(2)} USDC added to your balance.` }
     }
     case "ocCancel": {
       if (!isAdmin) fail("Admins only.")
@@ -1806,12 +2536,16 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       if (!p || p.userId !== uid) fail("Post not found.")
       if (p.status !== "approved") fail("This reward is not waiting to unlock.")
       if (now < p.releaseAt) fail("Still in the 7 day hold.")
+      const pool = await loadPool(s)
+      if (pool.balance < p.reward) fail("The reward pool is empty right now. Your reward is safe. Try again later.")
+      pool.balance -= p.reward; pool.paidOut += p.reward
+      savePool(s, pool)
       s.put(`creatorPosts/${id}`, { ...p, status: "paid", paid: p.reward, version: p.version + 1 })
-      s.put(`accruals/${uid}/list/creator_${id}`, { kind: "creator", amount: p.reward, ref: id, at: now, claimed: false })
+      await s.move(uid, "creator", p.reward, "available", "SoEarn Creators reward", `creator_${id}`)
       const cr = await s.read(`creators/${uid}`)
       if (cr) s.put(`creators/${uid}`, { ...cr, earned: (cr.earned ?? 0) + p.reward, version: cr.version + 1 })
-      s.note(uid, "reward", `Creator reward unlocked: ${(p.reward / USD).toFixed(2)} USDC added to Earn.`, "earn")
-      return { message: `${(p.reward / USD).toFixed(2)} USDC added to Earn. Collect it there.` }
+      s.note(uid, "reward", `Creator reward unlocked: ${(p.reward / USD).toFixed(2)} USDC added to your balance.`, "wallet")
+      return { message: `${(p.reward / USD).toFixed(2)} USDC added to your balance.` }
     }
     case "creatorCancel": {
       if (!isAdmin) fail("Admins only.")
@@ -2239,7 +2973,7 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       const verify = d.verify === "auto" && !campaign && !imageProof ? "auto" : "manual"
       const proof = d.proof === "link" || campaign ? "link" : "text"
       const minFollowers = 0
-      const reward = num(d.reward, Math.max(cfg.minReward, 100000), 1000 * USD, "Reward (minimum 0.10 USDC)")
+      const reward = num(d.reward, isAdmin ? 10000 : Math.max(cfg.minReward, 100000), 1000 * USD, isAdmin ? "Reward (minimum 0.01 USDC)" : "Reward (minimum 0.10 USDC)")
       const slots = num(d.slots, 1, cfg.maxSlots, "Slots")
       const days = num(d.days ?? 7, 1, 60, "Days open")
       const link = clean(d.link, 200)
@@ -2411,7 +3145,7 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       if (now - (me.joinedAt ?? now) < 600) fail("New accounts can withdraw after 10 minutes.")
       await s.release(uid)
       const ww = await s.wallet(uid)
-      if (amount > ww.available - (ww.locked ?? 0)) fail(`Only money you earned on SoEarn can be withdrawn. Withdrawable now: ${(Math.max(0, ww.available - (ww.locked ?? 0)) / USD).toFixed(2)} USDC. Deposited money can be used inside the app only.`)
+      if (amount > ww.available - (ww.locked ?? 0) - (ww.hold ?? 0)) fail(`Only money you earned on SoEarn can be withdrawn, and money under review is not available yet. Withdrawable now: ${(Math.max(0, ww.available - (ww.locked ?? 0) - (ww.hold ?? 0)) / USD).toFixed(2)} USDC. Deposited money can be used inside the app only.`)
       await s.move(uid, "withdraw_hold", -amount, "available", "Withdrawal requested", "withdraw")
       const wid = s.id("w")
       s.put(`withdrawals/${wid}`, { userId: uid, username: me.username, amount, address, status: "pending", at: now, note: "" })
@@ -2427,7 +3161,7 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       const fee = Math.floor((amount * cfg.tipFeeBps) / 10000)
       await s.release(uid)
       const tw = await s.wallet(uid)
-      if (amount > tw.available - (tw.locked ?? 0)) fail("Deposited money cannot be sent as tips. Tip with money you earned.")
+      if (amount > tw.available - (tw.locked ?? 0) - (tw.hold ?? 0)) fail("Deposited money and money under review cannot be sent as tips.")
       await s.move(uid, "tip_sent", -amount, "available", `Tip to ${them.username}`, to)
       await s.move(to, "tip_received", amount - fee, "available", `Tip from ${me.username}`, uid)
       if (fee > 0) { const pool = await loadPool(s); pool.revenue += fee; savePool(s, pool) }
@@ -2777,9 +3511,26 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
         else if (typeof def === "string") { const v = clean(d[k], 60); if (v && !SOL_ADDR.test(v)) fail("That is not a valid Solana address."); next[k] = v }
         else next[k] = num(d[k], 0, 1e12, String(k))
       }
+      if ((d.missionPool !== undefined && next.missionPool !== cfg.missionPool) || (d.missionMin !== undefined && next.missionMin !== cfg.missionMin)) {
+        // Last week's board is claimed this week: keep it on the values it was played under.
+        const pw = weekOf(now) - 1
+        if (!(await s.read(`mcfg/${pw}`))) s.put(`mcfg/${pw}`, { pool: cfg.missionPool ?? USD, min: cfg.missionMin ?? 1000, version: 1 })
+      }
+      if (Object.keys(d).some((k) => k.startsWith("cb") && k !== "cbWindow")) {
+        // Creators board rules or pool changed: rebuild this month's board on the next refresh.
+        const cm = await s.read(`cboard/${monthOf(now)}`)
+        if (cm) s.put(`cboard/${monthOf(now)}`, { ...cm, at: 0, version: cm.version + 1 })
+      }
       s.put("config/global", next)
       s.audit("config", JSON.stringify(d).slice(0, 250))
       return { message: "Settings saved." }
+    }
+    case "adminMissionWeek": {
+      if (!isAdmin) fail("Admins only.")
+      const wk = num(d.week, 1, 100000, "Week")
+      const cur = await s.read(`mcfg/${wk}`)
+      s.put(`mcfg/${wk}`, { pool: num(d.pool, 0, 1e12, "Pool"), min: num(d.min, 1, 1e9, "Minimum"), version: (cur?.version ?? 0) + 1 })
+      return { message: "Saved." }
     }
     case "adminFundPool": {
       if (!isAdmin) fail("Admins only.")
@@ -3014,6 +3765,34 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       const w = await s.wallet(uid)
       return { username: me.username, balance: w.available, maxTasks: ag.maxTasks, maxSpend: ag.maxSpend, tasksToday: ag.day === dayOf(now) ? ag.tasksToday : 0, spentToday: ag.day === dayOf(now) ? ag.spentToday : 0, treasury: cfg.treasury, memo: `soearn:${uid}` }
     }
+    case "interestSave": {
+      const raw = String(d.data ?? "")
+      if (raw.length < 2 || raw.length > 14000) fail("That interest profile is not valid.")
+      let j: any
+      try { j = JSON.parse(raw) } catch { fail("That interest profile is not valid.") }
+      const ok = (o: any) => o && typeof o === "object" && Object.values(o).every((v) => typeof v === "number") && Object.keys(o).length <= 150
+      if (!ok(j.t) || !ok(j.a)) fail("That interest profile is not valid.")
+      s.put(`interests/${uid}`, { data: raw, at: s.now })
+      return { saved: true }
+    }
+    case "taskReleaseMany": {
+      // One call for the whole task list instead of one call per task.
+      const ids: string[] = (Array.isArray(d.taskIds) ? d.taskIds : []).map((x: unknown) => clean(x, 80)).filter(Boolean).slice(0, 12)
+      let released = 0
+      for (const tid of ids) {
+        const t0 = await s.read(`tasks/${tid}`)
+        if (!t0) continue
+        const r = await releaseStale(s, tid, t0)
+        if (r.n > 0) { s.put(`tasks/${tid}`, { ...r.t, version: t0.version + 1 }); released += r.n }
+      }
+      return { released }
+    }
+    case "taskSweepMany": {
+      const ids: string[] = (Array.isArray(d.taskIds) ? d.taskIds : []).map((x: unknown) => clean(x, 80)).filter(Boolean).slice(0, 5)
+      let approved = 0
+      for (const tid of ids) approved += await sweepAgentTask(s, tid)
+      return { approved }
+    }
     case "taskSweep": {
       const n = await sweepAgentTask(s, clean(d.taskId, 80))
       return { approved: n }
@@ -3175,6 +3954,17 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       s.put(`gallery/${id}`, null)
       return { message: "Deleted." }
     }
+    case "adminSetLevel": {
+      if (!isAdmin) fail("Admins only.")
+      const to = d.userId ? clean(d.userId, 80) : uid
+      const lv = Math.floor(num(d.level, 1, 1000, "Level"))
+      const target: any = await s.read(`users/${to}`)
+      if (!target) fail("User not found.")
+      const xp = 400 * (lv - 1) * (lv - 1)
+      s.put(`users/${to}`, { ...target, xp, xpBase: 0, lvBase: 1, level: lv, version: (target.version ?? 0) + 1 })
+      s.audit("setLevel", `${to} level ${lv}`)
+      return { message: `${target.username} is now level ${lv}.` }
+    }
     case "adminGrant": {
       if (!isAdmin) fail("Admins only.")
       const to = clean(d.userId, 80), amount = num(d.amount, 1, 1e12, "Amount")
@@ -3215,6 +4005,7 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       const from = active && u.badge === kind && u.badgeUntil ? u.badgeUntil : now
       const until = from + (yearly ? 365 : 30) * 86400
       s.put(`users/${uid}`, { ...u, verified: true, badge: kind, badgeUntil: until, version: u.version + 1 })
+      await qualifyReferral(s, uid, "got verified")
       let emosGranted = 0
       if (!isAdmin) {
         const e = await emosGet(s, uid)
@@ -3222,6 +4013,98 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
         if (emosGranted) { emosSave(s, uid, e, u) }
       }
       return { message: (kind === "gold" ? "You are verified as an organization." : "You are verified.") + (emosGranted ? ` +${emosGranted} EMOS IOU.` : ""), until }
+    }
+    case "affInvite": {
+      if (!(me.verified && me.badge === "gold" && (!me.badgeUntil || me.badgeUntil > now))) fail("Affiliate badges are for gold accounts.")
+      const uname = clean(d.username, 40).replace(/^@/, "").toLowerCase()
+      const owner = uname ? await s.read(`usernames/${uname}`) : null
+      if (!owner) fail("No user with that username.")
+      const tid = String(owner.ownerUserId)
+      if (tid === uid) fail("You cannot add yourself.")
+      const t = await s.read(`users/${tid}`)
+      if (!t) fail("No user with that username.")
+      if (t.affOf) fail(t.affOf === uid ? "They are already your affiliate." : "They are already an affiliate of another account.")
+      if (t.affInv) fail(t.affInv === uid ? "You already invited them." : "They already have a pending invitation.")
+      const max = Number((cfg as any).affMax ?? 1000000)
+      const mine = await s.list("users", { filter: { affOf: uid }, limit: 5000 })
+      if (mine.length >= max) fail(`You can have up to ${max} affiliates.`)
+      s.put(`users/${tid}`, { ...t, affInv: uid, version: (t.version ?? 0) + 1 })
+      s.note(tid, "affiliate", `${me.username} invited you to be an affiliate. Accept it on your profile.`, `u/${tid}`)
+      return { message: `Invitation sent to @${t.username}.` }
+    }
+    case "affAccept": {
+      const bid = String(me.affInv ?? "")
+      if (!bid) fail("You have no invitation.")
+      if (!activeVer(me, now)) fail("Affiliate badges are for verified accounts. Get verified first, then accept.")
+      const b = await s.read(`users/${bid}`)
+      if (!b || !(b.verified && b.badge === "gold" && (!b.badgeUntil || b.badgeUntil > now))) fail("That account is no longer gold, so the invitation expired.")
+      const max = Number((cfg as any).affMax ?? 1000000)
+      const mine = await s.list("users", { filter: { affOf: bid }, limit: 5000 })
+      if (mine.length >= max) fail("That account has no free affiliate slots.")
+      s.put(`users/${uid}`, { ...me, affOf: bid, affInv: "", version: (me.version ?? 0) + 1 })
+      s.note(bid, "affiliate", `${me.username} accepted your affiliate invitation.`, `u/${uid}`)
+      return { message: `You are now an affiliate of @${b.username}.` }
+    }
+    case "affDecline": {
+      if (!me.affInv) fail("You have no invitation.")
+      s.put(`users/${uid}`, { ...me, affInv: "", version: (me.version ?? 0) + 1 })
+      return { message: "Invitation declined." }
+    }
+    case "affLeave": {
+      if (!me.affOf) fail("You are not an affiliate.")
+      const leftBrand = String(me.affOf)
+      s.put(`users/${uid}`, { ...me, affOf: "", version: (me.version ?? 0) + 1 })
+      s.note(leftBrand, "affiliate", `${me.username} left your affiliates.`, `u/${uid}`)
+      return { message: "You left." }
+    }
+    case "affRemove": {
+      const tid = clean(d.userId, 80)
+      const t = await s.read(`users/${tid}`)
+      if (!t) fail("User not found.")
+      if (!isAdmin && t.affOf !== uid && t.affInv !== uid) fail("That person is not your affiliate.")
+      const wasBrand = String(t.affOf ?? "")
+      s.put(`users/${tid}`, { ...t, affOf: t.affOf === uid || isAdmin ? "" : t.affOf, affInv: t.affInv === uid || isAdmin ? "" : t.affInv, version: (t.version ?? 0) + 1 })
+      if (wasBrand && (t.affOf === uid || isAdmin)) {
+        const bn = (await s.read(`users/${wasBrand}`))?.username ?? "the brand"
+        s.note(tid, "affiliate", isAdmin && wasBrand !== uid ? `An admin ended your affiliation with @${bn}.` : `@${bn} removed you from their affiliates.`, `u/${wasBrand}`)
+        if (wasBrand !== uid) s.note(wasBrand, "affiliate", `${t.username} was removed from your affiliates by an admin.`, `u/${tid}`)
+      }
+      return { message: "Removed." }
+    }
+    case "adminSetAffiliate": {
+      if (!isAdmin) fail("Admins only.")
+      const tid = clean(d.userId, 80), bid = clean(d.brandId, 80)
+      const t = await s.read(`users/${tid}`), b = await s.read(`users/${bid}`)
+      if (!t || !b) fail("User not found.")
+      if (!activeVer(t, now)) fail("That account has no active verified badge.")
+      if (!(b.verified && b.badge === "gold" && (!b.badgeUntil || b.badgeUntil > now))) fail("The brand is not gold.")
+      s.put(`users/${tid}`, { ...t, affOf: bid, affInv: "", version: (t.version ?? 0) + 1 })
+      s.note(tid, "affiliate", `You are now an affiliate of @${b.username}.`, `u/${bid}`)
+      s.audit("setAffiliate", `${tid} ${bid}`)
+      return { message: `@${t.username} is now an affiliate of @${b.username}.` }
+    }
+    case "adminSetAccount": {
+      if (!isAdmin) fail("Admins only.")
+      const to = clean(d.userId, 80)
+      const u = await s.read(`users/${to}`)
+      if (!u) fail("User not found.")
+      let username = u.username
+      if (d.username) {
+        username = clean(d.username, 16).toLowerCase()
+        if (!USERNAME.test(username)) fail("Usernames are 3-16 characters: letters, numbers and underscores.")
+        if (username !== u.username) {
+          const claim = await s.read(`usernames/${username}`)
+          if (claim && claim.ownerUserId !== to && (await s.read(`users/${claim.ownerUserId}`))) fail("That username is taken.")
+          s.put(`usernames/${username}`, { ownerUserId: to, createdAt: now })
+          const old = await s.read(`usernames/${String(u.username).toLowerCase()}`)
+          if (old && old.ownerUserId === to) s.put(`usernames/${String(u.username).toLowerCase()}`, { ...old, ownerUserId: "" })
+        }
+      }
+      const avatar = d.avatar && AVATAR.test(String(d.avatar)) ? String(d.avatar) : u.avatar
+      const gold = d.gold === true
+      s.put(`users/${to}`, { ...u, username, avatar, bio: d.bio !== undefined ? clean(d.bio, 160) : u.bio, ...(gold ? { verified: true, badge: "gold", badgeUntil: 0 } : {}), version: u.version + 1 })
+      s.audit("setAccount", `${to} ${username}${gold ? " gold" : ""}`)
+      return { message: "Updated." }
     }
     case "adminVerify": {
       if (!isAdmin) fail("Admins only.")

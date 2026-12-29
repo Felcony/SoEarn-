@@ -60,7 +60,10 @@
       "joinedAt": "UInt!",
       "lastPostAt": "UInt",
       "pinnedPost": "String?",
+      "affOf": "String?",
+      "affInv": "String?",
       "cover": "String?",
+      "country": "String?",
       "address": "String",
       "refBy": "String?",
       "version": "UInt"
@@ -130,7 +133,7 @@
       "version": "UInt"
     },
     "rules": {
-      "read": "false",
+      "read": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
       "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
       "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
@@ -243,14 +246,74 @@
     }
   },
   "followers/$userId/list/$otherId": {
-    "description": "Who follows this user.",
+    "description": "Who follows this user. first is when they first ever followed.",
     "tier": "durable",
     "fields": {
       "name": "String",
-      "at": "UInt"
+      "at": "UInt",
+      "first": "UInt?"
     },
     "rules": {
       "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "dmMsgs/$userId/with/$otherId/list/$msgId": {
+    "description": "One direct message, stored for each person in the chat. Owner and admin read.",
+    "tier": "durable",
+    "fields": {
+      "from": "String!",
+      "text": "String!",
+      "at": "UInt!"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId) || (@user.id == @const.ADMIN)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "false"
+    }
+  },
+  "dmInbox/$userId/list/$otherId": {
+    "description": "A person's list of chats, private to the owner.",
+    "tier": "durable",
+    "fields": {
+      "name": "String",
+      "last": "String",
+      "at": "UInt",
+      "unread": "UInt",
+      "mine": "Bool"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "dmBlocks/$userId/list/$otherId": {
+    "description": "People this user blocked from messaging them.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "dmStat/$userId": {
+    "description": "Messages sent today, for the daily limit.",
+    "tier": "durable",
+    "fields": {
+      "day": "UInt",
+      "n": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
       "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
@@ -298,7 +361,10 @@
       "version": "UInt",
       "updatedAt": "UInt",
       "locked": "UInt?",
-      "spent": "UInt?"
+      "spent": "UInt?",
+      "hold": "UInt?",
+      "holdUntil": "UInt?",
+      "hspent": "UInt?"
     },
     "rules": {
       "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId) || (@user.id != null && @origin.kind == 'function' && @origin.module == 'earn')",
@@ -319,7 +385,7 @@
       "at": "UInt!"
     },
     "rules": {
-      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "read": "(@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)) || (@user.id != null && @user.id == @const.ADMIN)",
       "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "update": "false",
       "delete": "false"
@@ -893,6 +959,21 @@
       "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
     }
   },
+  "mcfg/$week": {
+    "description": "Weekly mission board prize pool and minimum points that applied to one week. Function only.",
+    "tier": "durable",
+    "fields": {
+      "pool": "UInt",
+      "min": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
   "mboard/$userId": {
     "description": "Weekly mission board points for the public leaderboard. Function only.",
     "tier": "durable",
@@ -948,6 +1029,39 @@
   },
   "mPrize/$userId/w/$week": {
     "description": "Weekly mission prize already paid to this user. Function only.",
+    "tier": "durable",
+    "fields": {
+      "amount": "UInt",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "cboard/$month": {
+    "description": "Monthly Creators board snapshot (scores of top creators). Function only.",
+    "tier": "durable",
+    "fields": {
+      "m": "UInt",
+      "at": "UInt",
+      "final": "Bool",
+      "pool": "UInt",
+      "min": "UInt",
+      "rows": "String",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "true",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "cPrize/$userId/m/$month": {
+    "description": "Monthly Creators prize already paid to this user. Function only.",
     "tier": "durable",
     "fields": {
       "amount": "UInt",
@@ -1054,7 +1168,7 @@
       "version": "UInt"
     },
     "rules": {
-      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "read": "(@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)) || (@user.id != null && @origin.kind == 'function' && @origin.module == 'earn') || (@user.id == @const.ADMIN)",
       "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
       "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
       "delete": "false"
@@ -1105,6 +1219,36 @@
       "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
       "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
       "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
+      "delete": "false"
+    }
+  },
+  "ocBanned/$userId": {
+    "description": "A user removed from Original Content Rewards. Function only.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt",
+      "on": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "ocPending/$userId": {
+    "description": "A request to join Original Content Rewards. on=1 waiting. Function only.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt",
+      "on": "UInt",
+      "version": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "delete": "false"
     }
   },
@@ -1354,6 +1498,33 @@
       "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
     }
   },
+  "followEver/$userId/list/$otherId": {
+    "description": "First time someone ever followed this user, kept after unfollow so a re-follow does not count again. Function only.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "qualFollower/$userId": {
+    "description": "Whether this user has an original, unique post at least 48 hours old (counts as a real follower). Function only.",
+    "tier": "durable",
+    "fields": {
+      "ok": "Bool",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
   "referrals/$userId/list/$otherId": {
     "description": "People this user referred, and whether their referral has paid out.",
     "tier": "durable",
@@ -1391,6 +1562,10 @@
       "create": "UInt?",
       "faucet": "UInt?",
       "follow": "UInt?",
+      "deposit": "UInt?",
+      "deposit5": "UInt?",
+      "duelvote": "UInt?",
+      "duelplay": "UInt?",
       "pack_standard": "UInt?",
       "pack_premium": "UInt?",
       "pack_genesis": "UInt?",
@@ -1854,7 +2029,7 @@
       "at": "UInt"
     },
     "rules": {
-      "read": "@user.id != null && @user.id == @const.ADMIN",
+      "read": "@user.id != null && (@user.id == @const.ADMIN || @origin.kind == 'function' && @origin.module == 'earn')",
       "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "update": "false",
       "delete": "false"
@@ -1868,9 +2043,102 @@
       "at": "UInt"
     },
     "rules": {
-      "read": "@user.id != null && @user.id == @const.ADMIN",
+      "read": "@user.id != null && (@user.id == @const.ADMIN || @origin.kind == 'function' && @origin.module == 'earn')",
       "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "update": "false",
+      "delete": "false"
+    }
+  },
+  "stats/$id": {
+    "description": "Public community counters: members, verified, joined per day. Totals only, written by the function.",
+    "tier": "durable",
+    "fields": {
+      "users": "UInt",
+      "verified": "UInt",
+      "d1": "UInt",
+      "d7": "UInt",
+      "days": "String",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "duels/$id": {
+    "description": "A 1v1 creator duel: two matched USDC stakes, 7 days of votes weighted by the square root of XP, winner takes the pot minus the fee. Function only.",
+    "tier": "durable",
+    "fields": {
+      "creatorId": "String",
+      "creatorName": "String",
+      "topic": "String?",
+      "stake": "UInt",
+      "targetId": "String?",
+      "targetName": "String?",
+      "challengerId": "String?",
+      "challengerName": "String?",
+      "status": "String",
+      "openUntil": "UInt",
+      "endsAt": "UInt",
+      "createdAt": "UInt",
+      "winnerId": "String?",
+      "a": "UInt",
+      "b": "UInt",
+      "votes": "UInt",
+      "fee": "UInt",
+      "imgA": "String?",
+      "capA": "String?",
+      "imgB": "String?",
+      "capB": "String?",
+      "v0": "UInt?"
+    },
+    "rules": {
+      "read": "@user.id != null",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "duelVotes/$id/by/$userId": {
+    "description": "One vote per voter in a duel. The voter reads their own; the function reads all to settle.",
+    "tier": "durable",
+    "fields": {
+      "side": "String",
+      "w": "UInt",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId) || (@user.id != null && @origin.kind == 'function' && @origin.module == 'earn')",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "false"
+    }
+  },
+  "duelSettled/$id": {
+    "description": "Created once when a duel is settled, so it can never pay twice.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "false"
+    }
+  },
+  "depositSeen/$key": {
+    "description": "Marker that a deposit signature was already handled. Holds no money or user data.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "delete": "false"
     }
   },
@@ -1946,6 +2214,47 @@
       "delete": "false"
     }
   },
+  "unlocks/$userId/list/$postId": {
+    "description": "Holders-only posts this user has unlocked. Owner read; function write.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || @user.id == @const.ADMIN)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "interests/$userId": {
+    "description": "This person's feed interests (topic and author scores) so For You follows them across devices. Owner read; function write.",
+    "tier": "durable",
+    "fields": {
+      "data": "String",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @user.id == $userId",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
+  "geo/$userId": {
+    "description": "Private device timezone, used only to suggest a country. Owner and admin read.",
+    "tier": "durable",
+    "fields": {
+      "tz": "String",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || @user.id == @const.ADMIN)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "false"
+    }
+  },
   "flags/$userId": {
     "description": "Admin hold on an account.",
     "tier": "durable",
@@ -1985,6 +2294,7 @@
       "tipFeeBps": "UInt?",
       "swapFeeBps": "UInt?",
       "missionPool": "UInt?",
+      "missionMin": "UInt?",
       "minWithdrawVerified": "UInt?",
       "creatorOn": "Bool?",
       "creatorBudget": "UInt?",
@@ -2000,6 +2310,15 @@
       "ocCapPct": "UInt?",
       "missionReward": "UInt?",
       "refReward": "UInt?",
+      "cbPool": "UInt?",
+      "cbMin": "UInt?",
+      "cbWindow": "UInt?",
+      "cbPostPts": "UInt?",
+      "cbFollowPts": "UInt?",
+      "cbInvitePts": "UInt?",
+      "cbEmosPer": "UInt?",
+      "cbEmosCap": "UInt?",
+      "cbPostDay": "UInt?",
       "signups": "Bool?",
       "deposits": "Bool?",
       "minDeposit": "UInt?",

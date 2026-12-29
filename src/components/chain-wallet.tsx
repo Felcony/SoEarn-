@@ -1,3 +1,4 @@
+import { openTx } from "@/components/tx-receipt"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
 import { ArrowLeftRight, Download, Send as SendIcon, Copy } from "lucide-react"
@@ -5,7 +6,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { boot } from "@/lib/bounded"
-import { WSOL, dexTokens, isAddress, signAndSend, solBalance, tokenAccounts, type Holding, type Pair } from "@/lib/sol"
+import { WSOL, dexTokens, isAddress, signAndSend, walletSnapshot, clearWalletSnapshot, type Holding, type Pair } from "@/lib/sol"
 import { Swap } from "@/pages/hub-swap"
 import { useLive } from "@/hooks/use-live"
 import { cherrySend } from "@/lib/cherry-wallet"
@@ -35,7 +36,7 @@ export function ChainWallet({ address: given, inCherry, onAddress }: { address: 
   const load = useCallback(async () => {
     if (!address) return
     try {
-      const [sol, hold] = await Promise.all([solBalance(address), tokenAccounts(address)])
+      const { sol, holdings: hold } = await walletSnapshot(address)
       const held = hold.filter((h) => h.amount > 0)
       const px = await dexTokens([WSOL, ...held.map((h) => h.mint)])
       const make = (mint: string, amount: number, decimals: number, h?: Holding): Row => {
@@ -49,7 +50,18 @@ export function ChainWallet({ address: given, inCherry, onAddress }: { address: 
       setRows(list)
     } catch { setRows((r) => r ?? []); toast.error("Could not load your wallet balances. Pull to try again.") }
   }, [address])
-  useEffect(() => { void load(); const t = setInterval(load, 45_000); return () => clearInterval(t) }, [load])
+  // After a send or swap the cached snapshot is dropped so the new balance shows.
+  const reload = () => { clearWalletSnapshot(address ?? undefined); void load() }
+  useEffect(() => {
+    // Refresh when the screen opens, then every 3 minutes, and only while the app is on screen.
+    let last = Date.now()
+    void load()
+    const run = () => { if (document.visibilityState === "visible") { last = Date.now(); void load() } }
+    const t = setInterval(run, 180_000)
+    const vis = () => { if (document.visibilityState === "visible" && Date.now() - last > 90_000) run() }
+    document.addEventListener("visibilitychange", vis)
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", vis) }
+  }, [load])
 
   const total = useMemo(() => (rows ?? []).reduce((n, r) => n + r.usd, 0), [rows])
 
@@ -100,14 +112,14 @@ export function ChainWallet({ address: given, inCherry, onAddress }: { address: 
           </div>
         ))}
       </div>
-      <Sheet open={sw} onOpenChange={(o) => { setSw(o); if (!o) setTimeout(load, 3000) }}>
+      <Sheet open={sw} onOpenChange={(o) => { setSw(o); if (!o) setTimeout(reload, 3000) }}>
         <SheetContent side="bottom" showCloseButton={false} className="h-dvh max-w-none gap-0 rounded-none border-0 p-0">
           <SheetHeader className="sr-only"><SheetTitle>Swap</SheetTitle></SheetHeader>
-          <Swap onClose={() => { setSw(false); setTimeout(load, 3000) }} />
+          <Swap onClose={() => { setSw(false); setTimeout(reload, 3000) }} />
         </SheetContent>
       </Sheet>
       <Receive open={rx} onClose={() => setRx(false)} address={address} />
-      <SendSheet open={tx} onClose={() => setTx(false)} address={address} rows={rows ?? []} inCherry={inCherry} onDone={() => { setTimeout(load, 4000); setTimeout(load, 12000) }} />
+      <SendSheet open={tx} onClose={() => setTx(false)} address={address} rows={rows ?? []} inCherry={inCherry} onDone={() => { setTimeout(reload, 4000); setTimeout(reload, 12000) }} />
     </div>
   )
 }
@@ -160,7 +172,7 @@ function SendSheet({ open, onClose, address, rows, inCherry, onDone }: { open: b
       }
       tx.feePayer = owner
       const sig = inCherry ? await cherrySend(tx, `Send ${n} ${row.symbol}`) : await signAndSend(tx)
-      toast.success(`Sent ${n} ${row.symbol}.`, { action: { label: "View", onClick: () => window.open(`https://solscan.io/tx/${sig}`, "_blank") } })
+      toast.success(`Sent ${n} ${row.symbol}.`, { action: { label: "View", onClick: () => openTx(sig) } })
       setAmt(""); setTo(""); onClose(); onDone()
     } catch (e: any) { toast.error(e?.message?.slice(0, 160) || "The transfer was cancelled. Nothing was sent.") }
     setBusy(false)

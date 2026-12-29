@@ -38,7 +38,16 @@ function guarded(raw: AuthState) {
   let explicit = false
   try { explicit = sessionStorage.getItem("soearn_signout") === "1" } catch { /* ignore */ }
   if (!raw.user && !raw.loading && lastId && !explicit) {
-    dropTimer = setTimeout(() => { dropTimer = undefined; publish(raw) }, 12_000)
+    // Weak connections can take a while to refresh the token. Wait, then ask the SDK once more before treating it as a sign-out.
+    dropTimer = setTimeout(async () => {
+      dropTimer = undefined
+      try {
+        const sdk = await import("@/lib/bounded").then((m) => m.boot())
+        const cur = (await sdk.waitForAuthReady().catch(() => null)) ?? sdk.getCurrentUser?.() ?? null
+        if (cur) { publish({ user: cur as User, loading: false }); return }
+      } catch { /* fall through */ }
+      publish(raw)
+    }, 45_000)
     return
   }
   publish(raw)

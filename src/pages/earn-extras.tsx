@@ -2,12 +2,12 @@ import { Link } from "react-router"
 import { Copy } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
-import { Avatar, Card } from "@/components/bits"
+import { Avatar, Card, RankBadge, Tick } from "@/components/bits"
 import { ago, rid, useApp } from "@/lib/app"
 import { CHESTS, MISSIONS, MYSTERY_TEXT, PRIZES, dayNow, mysteryKind, rushHour, weekNow } from "@/lib/missions"
 import { useLive } from "@/hooks/use-live"
 import { cn } from "@/lib/utils"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
 
 const SKR_IMG = "https://dd.dexscreener.com/ds-data/tokens/solana/SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3.png"
@@ -16,7 +16,7 @@ type Chest = (typeof CHESTS)[number]
 const GO: Record<string, { to: string; label: string }> = {
   post: { to: "/", label: "Post" }, comment: { to: "/", label: "Comment" }, checkin: { to: "/earn", label: "Check in" }, task: { to: "/tasks", label: "Find a task" },
   swap: { to: "/wallet?swap=1", label: "Swap" }, mint: { to: "/hub?tab=gallery", label: "Mint" }, launch: { to: "/", label: "Launch" }, tip: { to: "/", label: "Tip" },
-  invite: { to: "/rewards", label: "Invite" }, mystery: { to: "/", label: "Go" }, create: { to: "/tasks", label: "Create" }, faucet: { to: "/faucet", label: "Activate" }, follow: { to: "/creators", label: "Find creators" },
+  invite: { to: "/rewards", label: "Invite" }, mystery: { to: "/", label: "Go" }, create: { to: "/tasks", label: "Create" }, faucet: { to: "/faucet", label: "Activate" }, duelvote: { to: "/duels", label: "Vote" }, duelplay: { to: "/duels", label: "Duel" }, deposit: { to: "/wallet?deposit=1", label: "Deposit" }, deposit5: { to: "/wallet?deposit=1", label: "Deposit" }, follow: { to: "/creators", label: "Find creators" },
   pack_standard: { to: "/emos", label: "Open pack" }, pack_premium: { to: "/emos", label: "Open pack" }, pack_genesis: { to: "/emos", label: "Open pack" },
 }
 /** Full-screen chest opening: shake, burst, then the SKR prize counts up. */
@@ -191,32 +191,111 @@ export function MissionBoard() {
   const last = new Map<string, any>()
   for (const r of prev2 ?? []) last.set(rid(r), { ...r, s: r.pts })
   for (const r of prev ?? []) if (!last.has(rid(r))) last.set(rid(r), { ...r, s: r.pPts })
-  const minPts = wk - 1 >= 2972 ? 1000 : 100 // 1,000 points applies from the week that started in the week after 2971
+  const need = (cfg as any)?.missionMin ?? 1000
+  const { data: mc } = useLive<any[]>("mcfg", { limit: 20 })
+  const lw = (mc ?? []).find((r) => rid(r) === String(wk - 1))
+  const need1 = lw?.min ?? need
+  const sc1 = (lw?.pool ?? (cfg as any)?.missionPool ?? 1e6) / 1e6
+  const minPts = wk - 1 >= 2972 ? need1 : 100 // 1,000 points applies from the week that started in the week after 2971
   const winners = [...last.values()].filter((r) => (r.s ?? 0) > 0 && rid(r) !== "qJES0azXntYpaOXKJ97NUoA9hjluOIju").sort((a, b) => b.s - a.s).slice(0, 10)
   const mineRank = winners.findIndex((r) => rid(r) === uid && r.s >= minPts)
   const daysLeft = 7 - ((dayNow() + 3) % 7)
   const medal = ["🥇", "🥈", "🥉"]
+  const { data: mine0 } = useLive<any>(uid ? `mboard/${uid}` : null)
+  const myPts = mine0 && mine0.week === wk ? (mine0.pts ?? 0) : 0
+  const myIdx = cur.findIndex((r) => rid(r) === uid)
+  const tenth = cur.length >= 10 ? cur[9].pts ?? 0 : 0
+  const qualified = myPts >= need
+  const pct = Math.min(100, (myPts / Math.max(1, need)) * 100)
+  const above = myIdx > 0 ? cur[myIdx - 1] : null
+  // Rank movement: remember the previous order and flash anyone who climbed or dropped.
+  const order = cur.map((r) => `${rid(r)}:${r.pts}`).join(",")
+  const prevRank = useRef<Map<string, number>>(new Map())
+  const [moves, setMoves] = useState<Record<string, number>>({})
+  useEffect(() => {
+    const nm: Record<string, number> = {}
+    cur.forEach((r, i) => { const p = prevRank.current.get(rid(r)); if (p != null && p !== i) nm[rid(r)] = p - i })
+    prevRank.current = new Map(cur.map((r, i) => [rid(r), i]))
+    if (!Object.keys(nm).length) return
+    setMoves(nm)
+    const t = setTimeout(() => setMoves({}), 6000)
+    return () => clearTimeout(t)
+  }, [order]) // eslint-disable-line react-hooks/exhaustive-deps
+  const money = (n: number) => `$${n.toFixed(2)}`
   return (
-    <Card className="flex flex-col gap-3">
-      <div className="flex items-center justify-between"><div className="font-semibold">🏆 Weekly mission board</div><div className="text-xs text-muted-foreground">{daysLeft} {daysLeft === 1 ? "day" : "days"} left</div></div>
-      <div className="text-xs text-muted-foreground">Claimed missions and chests earn points. Top 10 share ${sc.toFixed(2).replace(/\.00$/, "")} USDC every week: ${prize(0).toFixed(2)} for 1st, ${prize(1).toFixed(2)} for 2nd, ${prize(2).toFixed(2)} for 3rd and down to ${prize(9).toFixed(2)} for 10th (1,000 points minimum).</div>
-      {cur.length === 0 ? <div className="text-sm text-muted-foreground">No points yet this week. Be the first.</div> : cur.map((r, i) => (
-        <Link key={rid(r)} to={`/u/${rid(r)}`} className={`flex items-center gap-3 rounded-xl p-2.5 ${rid(r) === uid ? "bg-primary/15" : "bg-secondary/60"}`}>
-          <div className="w-6 text-center text-sm font-semibold">{medal[i] ?? i + 1}</div>
-          <Avatar name={r.name} color={r.avatar} size={28} />
-          <div className="min-w-0 flex-1 truncate text-sm font-medium">{r.name}</div>
-          <div className="text-right"><div className="text-sm font-semibold text-primary">{r.pts} pts</div><div className="text-[11px] font-semibold text-muted-foreground">{r.pts >= 1000 && PRIZES[i] != null ? `Win $${prize(i).toFixed(2)}` : "1,000 pts to qualify"}</div></div>
-        </Link>
-      ))}
+    <div className="flex flex-col gap-3">
+    <div className="lb-hero relative overflow-hidden rounded-3xl border border-amber-400/30 bg-gradient-to-b from-[#1b1236] via-[#0d0b1a] to-[#07080f] p-4 shadow-[0_0_40px_-12px_rgba(168,85,247,.55)]">
+      <div className="pointer-events-none absolute -top-16 left-1/2 size-56 -translate-x-1/2 rounded-full bg-amber-400/15 blur-3xl" />
+      <div className="pointer-events-none absolute -bottom-20 -right-10 size-48 rounded-full bg-violet-500/20 blur-3xl" />
+      <div className="relative flex items-start justify-between">
+        <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-white/70">⏳ {daysLeft} {daysLeft === 1 ? "day" : "days"} left</span>
+        <span className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">Resets weekly</span>
+      </div>
+      <div className="relative mt-1 text-center">
+        <div className="text-5xl drop-shadow-[0_0_18px_rgba(251,191,36,.6)]">🏆</div>
+        <div className="lb-gold mt-1 font-heading text-2xl font-extrabold tracking-tight">Weekly Mission Leaderboard</div>
+        <div className="text-sm font-semibold text-amber-200/80">Top players. Bigger rewards.</div>
+      </div>
+      <div className="relative mt-3 rounded-2xl border border-amber-400/30 bg-amber-400/[0.07] p-3">
+        <div className="flex items-center justify-between gap-2">
+          <div><div className="text-[11px] font-semibold uppercase tracking-wider text-amber-200/70">Prize pool every week</div><div className="text-2xl font-extrabold text-amber-300">{money(sc)} <span className="text-sm font-semibold text-amber-200/70">USDC</span></div></div>
+          <div className="text-right text-[11px] leading-tight text-white/60">Top 10 share it<br /><b className="text-white/90">{need.toLocaleString()} pts</b> minimum<br />to qualify</div>
+        </div>
+        <div className="mt-2 flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none]">
+          {PRIZES.map((_, i) => <span key={i} className={cn("shrink-0 rounded-lg border px-2 py-1 text-[11px] font-bold", i === 0 ? "border-amber-300/60 bg-amber-300/15 text-amber-200" : i === 1 ? "border-slate-300/50 bg-slate-300/10 text-slate-200" : i === 2 ? "border-orange-400/50 bg-orange-400/10 text-orange-300" : "border-white/10 bg-white/5 text-white/70")}>{medal[i] ?? `#${i + 1}`} {money(prize(i))}</span>)}
+        </div>
+      </div>
+      <div className="relative mt-3 flex flex-col gap-2">
+        {cur.length === 0 ? <div className="rounded-2xl border border-white/10 bg-white/5 p-5 text-center text-sm text-white/70">No points yet this week. The #1 spot is empty and it pays {money(prize(0))}.</div> : cur.map((r, i) => <LbRow key={rid(r)} r={r} i={i} me={rid(r) === uid} need={need} prize={PRIZES[i] != null ? prize(i) : 0} move={moves[rid(r)] ?? 0} />)}
+      </div>
+    </div>
+    <div className="rounded-3xl border border-violet-400/25 bg-gradient-to-br from-violet-500/10 to-transparent p-4">
+      <div className="text-center font-heading text-base font-extrabold text-white">Your name belongs on this leaderboard.</div>
+      <Button className="mt-2 h-12 w-full rounded-full bg-gradient-to-r from-amber-300 to-amber-500 text-base font-extrabold text-black hover:from-amber-200 hover:to-amber-400" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}>🚀 Start climbing</Button>
+    </div>
       {winners.length > 0 && (
-        <div className="mt-1 flex flex-col gap-2 rounded-xl border p-3">
+        <Card className="flex flex-col gap-2">
           <div className="text-sm font-semibold">Last week's board</div>
-          {winners.map((r, i) => <div key={rid(r)} className="flex justify-between text-sm"><span>{medal[i] ?? `${i + 1}.`} {r.name}</span><span className="text-muted-foreground">{r.s >= minPts ? `$${prize(i).toFixed(2)}` : `${r.s} pts`}</span></div>)}
+          {winners.map((r, i) => <div key={rid(r)} className="flex justify-between text-sm"><span>{medal[i] ?? `${i + 1}.`} {r.name}</span><span className="text-muted-foreground">{r.s >= minPts ? `$${(PRIZES[i] * sc1).toFixed(2)}` : `${r.s} pts`}</span></div>)}
           {!winners.some((r) => r.s >= minPts) && <div className="text-xs text-muted-foreground">No one reached {minPts.toLocaleString()} points last week, so no prizes were won.</div>}
           {mineRank >= 0 && <Button size="sm" onClick={async () => { await run("missionPrizeClaim", {}); refresh() }}>Claim your ${prize(mineRank).toFixed(2)} prize</Button>}
-        </div>
+        </Card>
       )}
-    </Card>
+    </div>
+  )
+}
+
+/** One leaderboard row: gold, platinum and bronze treatments for the podium, plain rows for the rest. */
+const PODIUM = [
+  { ring: "from-amber-200 via-yellow-400 to-amber-600", row: "border-amber-300/60 bg-gradient-to-r from-amber-500/25 via-amber-400/10 to-transparent shadow-[0_0_28px_-6px_rgba(251,191,36,.6)]", txt: "text-amber-300", label: "Champion", num: "from-amber-200 to-amber-600 text-amber-950" },
+  { ring: "from-slate-100 via-slate-300 to-slate-500", row: "border-slate-300/50 bg-gradient-to-r from-slate-300/20 via-slate-300/5 to-transparent shadow-[0_0_22px_-8px_rgba(203,213,225,.5)]", txt: "text-slate-200", label: "Runner-up", num: "from-slate-100 to-slate-500 text-slate-900" },
+  { ring: "from-orange-300 via-orange-500 to-amber-800", row: "border-orange-400/50 bg-gradient-to-r from-orange-500/20 via-orange-500/5 to-transparent shadow-[0_0_20px_-8px_rgba(234,88,12,.5)]", txt: "text-orange-300", label: "Third place", num: "from-orange-300 to-amber-800 text-orange-950" },
+]
+function LbRow({ r, i, me, need, prize, move }: { r: any; i: number; me: boolean; need: number; prize: number; move: number }) {
+  const { data: u } = useLive<any>(`users/${rid(r)}`)
+  const p = PODIUM[i], big = !!p
+  const ok = (r.pts ?? 0) >= need
+  return (
+    <Link to={`/u/${rid(r)}`} className={cn("lb-row relative flex items-center gap-2 rounded-2xl border p-2 transition-transform active:scale-[.99]", p ? p.row : "border-white/10 bg-white/[0.04]", me && "ring-2 ring-emerald-400/70", move > 0 && "lb-up")} style={{ animationDelay: `${i * 55}ms` }}>
+      {i === 0 && <span className="lb-sheen pointer-events-none absolute inset-0 rounded-2xl" />}
+      <div className={cn("flex shrink-0 items-center justify-center rounded-full font-extrabold", big ? `size-8 bg-gradient-to-br text-sm ${p.num}` : "size-7 border border-white/15 bg-white/5 text-sm text-white/80")}>{i + 1}</div>
+      <span className={cn("shrink-0 rounded-full", big ? `bg-gradient-to-br p-[2.5px] ${p.ring}` : "")}><Avatar name={r.name} color={r.avatar ?? u?.avatar} size={big ? 42 : 36} /></span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1">
+          <span className="truncate text-sm font-bold text-white">{r.name}{me ? " (you)" : ""}</span>
+          <span className="inline-flex shrink-0 items-center"><Tick id={rid(r)} size={15} /></span>
+        </div>
+        <div className="mt-0.5 flex items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11px] font-semibold">
+          {u && <RankBadge level={u.level ?? 1} size={15} label={!big} />}
+          {big && <span className={cn("truncate", p.txt)}>{p.label}</span>}
+          {move !== 0 && <span className={cn("lb-pop font-extrabold", move > 0 ? "text-emerald-400" : "text-rose-400")}>{move > 0 ? "▲" : "▼"}{Math.abs(move)}</span>}
+        </div>
+      </div>
+      <div className="shrink-0 text-right">
+        <div className={cn("whitespace-nowrap font-extrabold tabular-nums", big ? "text-base" : "text-sm", p ? p.txt : "text-emerald-300")}>{(r.pts ?? 0).toLocaleString()} <span className="text-[11px] font-semibold opacity-70">pts</span></div>
+        <div className="whitespace-nowrap text-[10px] font-semibold text-white/60">{ok && prize > 0 ? <span className="text-amber-300">Win ${prize.toFixed(2)}</span> : `${need.toLocaleString()} to qualify`}</div>
+      </div>
+    </Link>
   )
 }
 

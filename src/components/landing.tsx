@@ -136,7 +136,7 @@ function LiveTasks({ go, busy }: { go: () => void; busy: boolean }) {
           <div key={i} className={`hover-lift ${card} p-4`}>
             <div className="flex items-center justify-between"><span className="rounded-full bg-white/10 px-2 py-0.5 text-xs text-zinc-300">{t.category ?? "Task"}</span><span className="text-xs" style={{ color: G }}>{t.slots - t.filled} slots left</span></div>
             <h3 className="mt-2 line-clamp-2 text-base font-semibold text-white">{t.title}</h3>
-            <div className="mt-1 text-sm text-zinc-300">Reward: <b>{(t.reward / 1e6).toFixed(3)} USDC</b></div>
+            <div className="mt-1 text-sm text-zinc-300">Reward: <b>{(t.reward / 1e6).toFixed(3)}</b> <img src="/usdc.png" alt="" className="inline size-4 rounded-full align-text-bottom" /> <b>USDC</b></div>
             <button onClick={go} className="mt-3 inline-flex items-center gap-1 text-sm font-semibold" style={{ color: G }}>View Task <ArrowRight className="size-4" /></button>
           </div>
         ))}
@@ -148,7 +148,7 @@ function LiveTasks({ go, busy }: { go: () => void; busy: boolean }) {
 
 const FAQ = [
   ["What is SoEarn?", "SoEarn is a social platform with a paid task marketplace on Solana. You can post, complete tasks other people fund, and create your own tasks."],
-  ["How can I earn?", "Complete approved tasks, or earn from eligible views and meaningful comments on your posts. Amounts depend on each task and on platform rules."],
+  ["How can I earn?", "Complete approved tasks, join creator duels and missions, and create content for SoEarn Creators. Amounts depend on each task and on platform rules."],
   ["How do paid tasks work?", "The task budget is reserved before a task opens. You submit proof, the creator approves it, and the USDC reward is credited to your balance."],
   ["Do I need a Solana wallet?", "No. You can sign in with email or a supported login, and add a Solana address when you withdraw."],
 ]

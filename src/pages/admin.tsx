@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, Empty, Money, Page, Stat } from "@/components/bits"
@@ -9,7 +10,7 @@ import { UsageDashboard } from "@/pages/admin-stats"
 import { dataUriToBlob, uploadImage } from "@/lib/upload"
 import type { Post } from "@/lib/app"
 
-const FIELDS: [string, string, number][] = [["viewRate", "Per eligible view ($)", 1000000], ["commentRate", "Per comment ($)", 1000000], ["dailyViewCap", "Paid views per creator per day", 1], ["dailyCommentCap", "Paid comments per user per day", 1], ["minViewerAge", "Viewer account age (secs)", 1], ["holdSecs", "Pending hold (secs)", 1], ["taskFeeBps", "Task fee (%)", 100], ["minWithdraw", "Min withdrawal ($)", 1000000], ["dailyWithdraw", "Daily withdrawal limit ($)", 1000000], ["faucetAmount", "Test credits ($)", 1000000], ["missionReward", "Mission reward base ($)", 1000000], ["refReward", "Referral reward ($)", 1000000], ["missionPool", "Weekly mission board prize pool ($)", 1000000], ["swapFeeBps", "Swap fee (%)", 100]]
+const FIELDS: [string, string, number][] = [["viewRate", "Per eligible view ($)", 1000000], ["commentRate", "Per comment ($)", 1000000], ["dailyViewCap", "Paid views per creator per day", 1], ["dailyCommentCap", "Paid comments per user per day", 1], ["minViewerAge", "Viewer account age (secs)", 1], ["holdSecs", "Pending hold (secs)", 1], ["taskFeeBps", "Task fee (%)", 100], ["minWithdraw", "Min withdrawal ($)", 1000000], ["dailyWithdraw", "Daily withdrawal limit ($)", 1000000], ["faucetAmount", "Test credits ($)", 1000000], ["missionReward", "Mission reward base ($)", 1000000], ["refReward", "Referral reward ($)", 1000000], ["missionPool", "Weekly mission board prize pool ($)", 1000000], ["missionMin", "Weekly mission board: points needed to qualify", 1], ["cbPool", "Monthly Creators board prize pool ($, top 10 share it)", 1000000], ["cbMin", "Creators board: minimum total points to win", 1], ["cbPostPts", "Creators board: points per original post", 1], ["cbPostDay", "Creators board: max posts counted per day", 1], ["cbInvitePts", "Creators board: points per qualified invite", 1], ["cbEmosPer", "Creators board: EMOS IOU held per 1 point", 1], ["cbEmosCap", "Creators board: max points from EMOS held", 1], ["cbWindow", "Creators board: days to claim after the month ends", 1], ["swapFeeBps", "Swap fee (%)", 100], ["ocAuto", "Original Content Rewards: settle weekly by itself (1 = on, 0 = off)", 1], ["ocPool", "Original Content Rewards: weekly pool ($)", 1000000], ["ocFollowers", "Original Content Rewards: verified followers needed", 1], ["ocViews", "Original Content Rewards: verified views needed", 1], ["ocPosts", "Original Content Rewards: original posts needed", 1], ["ocMin", "Original Content Rewards: min weekly score to earn", 1], ["ocCapPct", "Original Content Rewards: max share of pool per creator (%)", 1]]
 
 const SECTIONS: [string, string, string][] = [
   ["overview", "Overview", "Usage, users, posts, reward pool"],
@@ -20,11 +21,170 @@ const SECTIONS: [string, string, string][] = [
   ["support", "Support", "Messages from users"],
   ["faucet", "Faucet", "SKR faucet users and totals"],
   ["creators", "Creators", "Review Creator posts, scores and view bonuses"],
+  ["chain", "Wallets", "Users ranked by on-chain SOL and USDC balance"],
+  ["holds", "Held", "Earnings under review, hold and release dates"],
   ["tasks", "Tasks", "Active tasks and community challenges"],
   ["settings", "Settings", "Rates, treasury, images, test credits"],
 ]
 
 const NAMES: Record<string, string> = { So11111111111111111111111111111111111111112: "SOL (wrapped)", EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: "USDC", SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3: "SKR" }
+function dayEnd(v: string) { return v ? Math.floor(new Date(v + "T23:59:00").getTime() / 1000) : 0 }
+function dayStr(ts: number) { const d = new Date(ts * 1000); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0") }
+function HeldEarnings() {
+  const { run } = useApp()
+  const [data, setData] = useState<any>(null)
+  const [busy, setBusy] = useState(false)
+  const [date, setDate] = useState("")
+  const [q, setQ] = useState("")
+  const [amt, setAmt] = useState<Record<string, string>>({})
+  const [dt, setDt] = useState<Record<string, string>>({})
+  const { data: allUsers } = useLive<any[]>("users", { limit: 1000 })
+  const [uname, setUname] = useState("")
+  const [sugg, setSugg] = useState<{ id: string; username: string }[]>([])
+  useEffect(() => {
+    const q = uname.trim().replace(/^@/, "")
+    if (q.length < 2) { setSugg([]); return }
+    const t = setTimeout(async () => { const r: any = await run("adminUserSearch", { q }, { quiet: true } as any); if (r && r.ok !== false) setSugg(r.users ?? []) }, 300)
+    return () => clearTimeout(t)
+  }, [uname]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [uamt, setUamt] = useState("")
+  const [udate, setUdate] = useState("")
+  const load = async () => { const r: any = await run("adminHoldList", {}, { quiet: true }); if (r?.ok !== false) setData(r) }
+  useEffect(() => { void load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  async function loop(action: string, d: Record<string, unknown>) {
+    setBusy(true)
+    for (let i = 0; i < 12; i++) { const r: any = await run(action, d, { quiet: true } as any); if (!r || r.ok === false) { if (r?.error) alert(r.error); break } if (!r.more) break }
+    setBusy(false); await load()
+  }
+  async function one(a: string, d: Record<string, unknown>) { setBusy(true); await run(a, d); setBusy(false); await load() }
+  const rows = (data?.held ?? []).filter((h: any) => !q || h.username.toLowerCase().includes(q.toLowerCase()))
+  return (
+    <>
+      <Card className="flex flex-col gap-2">
+        <div className="font-semibold">Held earnings</div>
+        <div className="text-sm text-muted-foreground">{data ? `${(data.held.length)} users · ${((data.total ?? 0) / 1e6).toFixed(2)} USDC held · ${data.notHeld} users with earnings not held` : "Loading…"}</div>
+        <div className="text-xs text-muted-foreground">Held money can be used in the app but not withdrawn or tipped until its release date. Users are not notified.</div>
+        <div className="mt-1 text-sm font-medium">Release date for all held earnings</div>
+        <div className="flex gap-2"><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <Button disabled={busy || !date} onClick={() => loop("adminHoldDate", { until: dayEnd(date) })}>Set for all</Button></div>
+        <Button variant="outline" disabled={busy || !date} onClick={() => loop("adminHoldEarnings", { until: dayEnd(date) })}>Hold all not-yet-held earnings until this date</Button>
+      </Card>
+      <Card className="flex flex-col gap-2">
+        <div className="font-semibold">Hold one user</div>
+        <Input placeholder="Search username" value={uname} onChange={(e) => setUname(e.target.value)} />
+        {sugg.length > 0 && !sugg.some((x) => x.username.toLowerCase() === uname.trim().replace(/^@/, "").toLowerCase()) && <div className="flex flex-col overflow-hidden rounded-xl border">{sugg.map((x) => <button key={x.id} type="button" className="border-b px-3 py-2 text-left text-sm last:border-b-0 active:bg-secondary" onClick={() => { setUname(x.username); setSugg([]) }}>@{x.username}</button>)}</div>}
+        <Input inputMode="decimal" placeholder="Amount in USDC (empty = all earned)" value={uamt} onChange={(e) => setUamt(e.target.value)} />
+        <Input type="date" value={udate} onChange={(e) => setUdate(e.target.value)} />
+        <Button disabled={busy || !uname || !udate} onClick={async () => {
+          await one("adminHoldSet", { username: uname.trim().replace(/^@/, "").toLowerCase(), until: dayEnd(udate), amount: uamt ? toMicro(uamt) : undefined })
+        }}>Hold</Button>
+      </Card>
+      <Card className="flex flex-col gap-2">
+        <Input placeholder="Search held users" value={q} onChange={(e) => setQ(e.target.value)} />
+        {data && !rows.length && <div className="text-sm text-muted-foreground">None.</div>}
+        {rows.map((h: any) => (
+          <div key={h.uid} className="flex flex-col gap-2 rounded-xl bg-secondary/60 p-3 text-sm">
+            <div className="flex items-center justify-between gap-2"><div className="font-medium">@{h.username}</div><div className="font-semibold tabular-nums">{(h.hold / 1e6).toFixed(2)} USDC</div></div>
+            <div className="text-xs text-muted-foreground">Balance {(h.available / 1e6).toFixed(2)} · releases {new Date(h.until * 1000).toLocaleDateString()}</div>
+            <div className="flex gap-2"><Input type="date" value={dt[h.uid] ?? dayStr(h.until)} onChange={(e) => setDt({ ...dt, [h.uid]: e.target.value })} />
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => one("adminHoldSet", { userId: h.uid, until: dayEnd(dt[h.uid] ?? dayStr(h.until)) })}>Set date</Button></div>
+            <div className="flex gap-2"><Input inputMode="decimal" placeholder="Amount" value={amt[h.uid] ?? ""} onChange={(e) => setAmt({ ...amt, [h.uid]: e.target.value })} />
+              <Button size="sm" variant="outline" disabled={busy || !amt[h.uid]} onClick={() => one("adminHoldSet", { userId: h.uid, amount: toMicro(amt[h.uid]) })}>Set amount</Button>
+              <Button size="sm" disabled={busy} onClick={() => one("adminHoldRelease", { userId: h.uid })}>Release</Button></div>
+          </div>
+        ))}
+      </Card>
+    </>
+  )
+}
+function ChainBalances() {
+  const { run } = useApp()
+  const [rows, setRows] = useState<any[] | null>(null)
+  const [price, setPrice] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [at, setAt] = useState(0)
+  const [q, setQ] = useState("")
+  const [shown, setShown] = useState(50)
+  async function refresh() {
+    setBusy(true)
+    let all: any[] = [], off = 0, p = 0
+    for (let i = 0; i < 15; i++) {
+      const r: any = await run("adminChainBalances", { offset: off }, { quiet: true } as any)
+      if (!r || r.ok === false) { if (r?.error) alert(r.error); break }
+      all = all.concat(r.rows ?? []); p = r.price ?? p
+      if (r.next == null) break
+      off = r.next
+    }
+    if (all.length) { setRows(all); setPrice(p); setAt(Date.now()) }
+    setBusy(false)
+  }
+  const list = (rows ?? []).map((r) => ({ ...r, usd: r.sol * price + r.usdc })).sort((a, b) => b.usd - a.usd)
+  const total = list.reduce((a, r) => a + r.usd, 0)
+  const f = list.filter((r) => !q || r.username.toLowerCase().includes(q.toLowerCase()))
+  return (
+    <Card className="flex flex-col gap-2">
+      <div className="font-semibold">User wallets on-chain</div>
+      <div className="text-xs text-muted-foreground">SOL and USDC in each user's own Solana wallet, ranked by total in USD{price ? ` (SOL at $${price.toFixed(2)})` : ""}. This is public on-chain data, not their SoEarn balance.</div>
+      <Button disabled={busy} onClick={refresh}>{busy ? "Reading wallets…" : rows ? "Refresh" : "Load balances"}</Button>
+      {rows && <div className="text-sm text-muted-foreground">{list.length} wallets · ${total.toFixed(2)} total · updated {new Date(at).toLocaleTimeString()}</div>}
+      {rows && <Input placeholder="Search username" value={q} onChange={(e) => setQ(e.target.value)} />}
+      {f.slice(0, shown).map((r) => (
+        <div key={r.uid} className="flex items-center gap-2 rounded-xl bg-secondary/60 px-3 py-2 text-sm">
+          <span className="w-7 text-center text-xs text-muted-foreground">{list.indexOf(r) + 1}</span>
+          <div className="min-w-0 flex-1"><div className="truncate font-medium">@{r.username || r.uid.slice(0, 6)}</div><div className="text-xs text-muted-foreground">{r.sol.toFixed(3)} SOL · {r.usdc.toFixed(2)} USDC</div></div>
+          <div className="font-semibold tabular-nums">${r.usd.toFixed(2)}</div>
+        </div>
+      ))}
+      {f.length > shown && <Button variant="outline" onClick={() => setShown(shown + 50)}>Show more</Button>}
+    </Card>
+  )
+}
+function OcAdmin({ lastWeek }: { lastWeek: number }) {
+  const { run, refresh } = useApp()
+  const [rows, setRows] = useState<any[] | null>(null)
+  const [pend, setPend] = useState<any[]>([])
+  const [busy, setBusy] = useState(false)
+  const now = Math.floor(Date.now() / 1000)
+  const load = async () => { const r: any = await run("adminOcList", {}, { quiet: true }); if (r?.ok !== false) { setRows(r.members ?? []); setPend(r.pending ?? []) } }
+  useEffect(() => { void load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const go = async (a: string, d: Record<string, unknown>) => { setBusy(true); await run(a, d); setBusy(false); refresh(); await load() }
+  return (
+    <Card className="flex flex-col gap-2">
+      <div className="font-semibold">Original Content Rewards</div>
+      <div className="text-sm text-muted-foreground">Settles by itself each week. You can also settle last week (week {lastWeek}) now. Rewards hold for 7 days.</div>
+      <Button disabled={busy} onClick={() => go("ocSettle", { week: lastWeek })}>Settle week {lastWeek}</Button>
+      <div className="mt-2 text-sm font-semibold">Waiting for approval ({pend.length})</div>
+      {!pend.length && <div className="text-xs text-muted-foreground">No requests.</div>}
+      {pend.map((m) => (
+        <div key={m.uid} className="flex items-center justify-between gap-2 rounded-xl bg-secondary/60 p-3 text-sm">
+          <div className="font-medium">@{m.username || m.uid.slice(0, 6)}{!m.verified ? " · not verified" : ""}</div>
+          <div className="flex gap-2">
+            <Button size="sm" disabled={busy} onClick={() => go("adminOcDecide", { userId: m.uid, approve: true })}>Approve</Button>
+            <Button size="sm" variant="destructive" disabled={busy} onClick={() => go("adminOcDecide", { userId: m.uid, approve: false })}>Decline</Button>
+          </div>
+        </div>
+      ))}
+      <div className="mt-2 text-sm font-semibold">Members {rows ? `(${rows.length})` : ""}</div>
+      {!rows && <div className="text-xs text-muted-foreground">Loading…</div>}
+      {rows && !rows.length && <div className="text-xs text-muted-foreground">Nobody has joined yet.</div>}
+      {(rows ?? []).map((m) => (
+        <div key={m.uid} className="flex flex-col gap-1.5 rounded-xl bg-secondary/60 p-3 text-sm">
+          <div className="flex items-center justify-between gap-2">
+            <div className="font-medium">@{m.username || m.uid.slice(0, 6)}{!m.verified ? " · not verified" : ""}{m.removed ? " · removed" : ""}</div>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => go("adminOcRemove", { userId: m.uid, restore: m.removed })}>{m.removed ? "Restore" : "Remove"}</Button>
+          </div>
+          <div className="text-xs text-muted-foreground">This week: score {m.score} · {m.views} views · {m.likes} likes · {m.replies} replies</div>
+          {m.pay.map((p: any) => (
+            <div key={p.week} className="flex items-center justify-between gap-2 text-xs">
+              <span>Week {p.week}: ${(p.amount / 1e6).toFixed(2)} · {p.status === "held" ? (p.releaseAt > now ? `unlocks in ${Math.ceil((p.releaseAt - now) / 86400)}d` : "ready to collect") : p.status}</span>
+              {p.status === "held" && <Button size="sm" variant="outline" disabled={busy} onClick={() => go("ocCancel", { userId: m.uid, week: p.week })}>Cancel</Button>}
+            </div>
+          ))}
+        </div>
+      ))}
+    </Card>
+  )
+}
 function CreatorQueue() {
   const { run, refresh } = useApp()
   const { data: all } = useLive<any[]>("creatorPosts", { sort: { at: -1 }, limit: 100 })
@@ -40,8 +200,8 @@ function CreatorQueue() {
   const lastWeek = Math.floor((Math.floor(now / 86400) + 3) / 7) - 1
   return (
     <>
-      <Card className="flex flex-col gap-2"><div className="font-semibold">Original Content Rewards</div><div className="text-sm text-muted-foreground">Settle last week (week {lastWeek}). Shares the weekly pool by verified engagement. Each reward holds for 7 days.</div><Button disabled={busy} onClick={() => go("ocSettle", { week: lastWeek })}>Settle week {lastWeek}</Button></Card>
-      <Card className="flex flex-col gap-1"><div className="font-semibold">Creators</div><div className="text-sm text-muted-foreground">Approved this week: {((wk?.spent ?? 0) / 1e6).toFixed(2)} USDC · {pend.length} waiting · {hold.length} on hold</div></Card>
+      <OcAdmin lastWeek={lastWeek} />
+      <Card className="flex flex-col gap-1"><div className="font-semibold">Creators</div><div className="text-sm text-muted-foreground">Approved this week: {((wk?.spent ?? 0) / 1e6).toFixed(2)} USDC · {pend.length} waiting · {hold.length} on hold</div><div className="mt-1 text-sm text-muted-foreground">Weekly budget: 20 USDC. Over it, tap Force.</div><div className="mt-1 text-sm text-muted-foreground">Score guide: 90+ = 4.00 · 80-89 = 2.00 · 65-79 = 1.00 · 50-64 = 0.40 · 35-49 = 0.15 · 20-34 = 0.05 USDC · under 20 = Reject. Paid after 7 days.</div></Card>
       <Card className="flex flex-col gap-3">
         <div className="font-semibold">Waiting for review</div>
         {pend.length === 0 && <div className="text-sm text-muted-foreground">Nothing waiting.</div>}
@@ -156,6 +316,13 @@ function Members() {
     e.total += d.amount ?? 0; e.n++; e.last = Math.max(e.last, d.at ?? 0); per.set(d.userId, e)
   }
   const depositors = [...per.entries()].sort((a, b) => b[1].total - a[1].total)
+  // The loaded user list is capped, so names for people outside it are fetched from the server.
+  const [extra, setExtra] = useState<Record<string, string>>({})
+  const missing = depositors.map(([id]) => id).filter((id) => !byId.get(id)?.username && !(id in extra))
+  useEffect(() => {
+    if (!missing.length) return
+    void (async () => { const r: any = await run("adminNames", { ids: missing.slice(0, 80) }, { quiet: true } as any); const n = r && r.ok !== false ? (r.names ?? {}) : {}; setExtra((e) => { const o = { ...e }; for (const id of missing) o[id] = n[id] ?? ""; return o }) })()
+  }, [missing.join(",")]) // eslint-disable-line react-hooks/exhaustive-deps
   const unmatched = (deps ?? []).filter((d) => d.userId === "unmatched").sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
   return (
     <>
@@ -177,7 +344,7 @@ function Members() {
         {!depositors.length && <div className="text-sm text-muted-foreground">No deposits yet.</div>}
         {depositors.map(([id, e]) => (
           <a key={id} href={`/u/${id}`} className="flex items-center justify-between gap-2 rounded-xl bg-secondary/60 px-3 py-2 text-sm">
-            <span className="min-w-0 truncate font-semibold">{byId.get(id)?.username ?? id.slice(0, 8)}</span>
+            <span className="min-w-0 truncate font-semibold">{byId.get(id)?.username || extra[id] || `${id.slice(0, 4)}…${id.slice(-4)}`}</span>
             <span className="shrink-0 text-xs text-muted-foreground"><b className="text-foreground">{(e.total / 1e6).toFixed(2)} USDC</b> · {e.n}x · {ago(e.last)}</span>
           </a>
         ))}
@@ -218,7 +385,16 @@ export function Admin() {
   const [gift, setGift] = useState<{ id: string; name: string } | null>(null)
   const [giftAmt, setGiftAmt] = useState("1")
   const [giftNote, setGiftNote] = useState("")
+  const [realUsers, setRealUsers] = useState<number | undefined>()
+  useEffect(() => { void (async () => { const r: any = await run("adminJoined", {}, { quiet: true } as any); if (r && r.ok !== false && r.ids) setRealUsers(r.ids.length) })() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const [giftQ, setGiftQ] = useState("")
+  const [giftSugg, setGiftSugg] = useState<{ id: string; username: string }[]>([])
+  useEffect(() => {
+    const q = giftQ.trim().replace(/^@/, "")
+    if (q.length < 2) { setGiftSugg([]); return }
+    const t = setTimeout(async () => { const r: any = await run("adminUserSearch", { q }, { quiet: true } as any); if (r && r.ok !== false) setGiftSugg(r.users ?? []) }, 300)
+    return () => clearTimeout(t)
+  }, [giftQ]) // eslint-disable-line react-hooks/exhaustive-deps
   const [vals, setVals] = useState<Record<string, string>>({})
   const [sig, setSig] = useState<Record<string, string>>({})
   const [q, setQ] = useState("")
@@ -240,7 +416,7 @@ export function Admin() {
           {sec === "overview" && <>
       <UsageDashboard />
       <div className="grid grid-cols-2 gap-2">
-        <Stat label="Users" value={users?.length ?? 0} /><Stat label="Posts" value={posts?.length ?? 0} /><Stat label="Tasks" value={tasks?.length ?? 0} sub={`${(tasks ?? []).filter((t) => t.status === "active").length} active`} /><Stat label="Pending withdrawals" value={wds?.length ?? 0} />
+        <Stat label="Users" value={realUsers ?? users?.length ?? 0} /><Stat label="Posts" value={posts?.length ?? 0} /><Stat label="Tasks" value={tasks?.length ?? 0} sub={`${(tasks ?? []).filter((t) => t.status === "active").length} active`} /><Stat label="Pending withdrawals" value={wds?.length ?? 0} />
         <Stat label="Reward pool" value={<Money micro={pool?.balance ?? 0} />} /><Stat label="Platform revenue" value={<Money micro={pool?.revenue ?? 0} />} sub={`paid out ${((pool?.paidOut ?? 0) / 1e6).toFixed(2)}`} />
       </div>
           </>}
@@ -250,7 +426,7 @@ export function Admin() {
         <div className="text-xs text-muted-foreground">Paid from the reward pool ({((pool?.balance ?? 0) / 1e6).toFixed(2)} USDC available). The user sees it in their balance right away.</div>
         {gift ? <div className="flex items-center justify-between rounded-xl bg-secondary/60 px-3 py-2 text-sm"><span>To <b>{gift.name}</b></span><Button size="xs" variant="ghost" onClick={() => setGift(null)}>Change</Button></div> : <>
           <Input value={giftQ} onChange={(e) => setGiftQ(e.target.value)} placeholder="Search username" aria-label="Search user to pay" />
-          {giftQ.length > 0 && (users ?? []).filter((u) => u.username?.toLowerCase().includes(giftQ.trim().toLowerCase())).slice(0, 6).map((u) => <button key={rid(u)} className="rounded-xl bg-secondary/60 px-3 py-2 text-left text-sm" onClick={() => { setGift({ id: rid(u), name: u.username }); setGiftQ("") }}>{u.username} <span className="text-muted-foreground">Lv {u.level}</span></button>)}
+          {giftSugg.map((u) => <button key={u.id} className="rounded-xl bg-secondary/60 px-3 py-2 text-left text-sm" onClick={() => { setGift({ id: u.id, name: u.username }); setGiftQ(""); setGiftSugg([]) }}>{u.username}</button>)}
         </>}
         <Input value={giftAmt} onChange={(e) => setGiftAmt(e.target.value)} inputMode="decimal" placeholder="Amount in USDC" aria-label="Amount in USDC" />
         <Input value={giftNote} onChange={(e) => setGiftNote(e.target.value)} maxLength={80} placeholder="Note shown in their history (optional)" aria-label="Note" />
@@ -261,7 +437,7 @@ export function Admin() {
         <div className="font-semibold">Withdrawals to review</div>
         {!wds?.length && <div className="text-sm text-muted-foreground">None waiting.</div>}
         {wds?.map((w) => (
-          <div key={rid(w)} className="rounded-xl bg-secondary/60 p-3 text-sm"><div className="font-medium">{w.username}: <Money micro={w.amount} /></div><div className="break-all text-xs text-muted-foreground">{w.address} · {ago(w.at)}</div>
+          <div key={rid(w)} className="rounded-xl bg-secondary/60 p-3 text-sm"><div className="font-medium">{w.username}: <Money micro={w.amount} /></div><button type="button" className="block w-full break-all text-left text-xs text-muted-foreground active:text-primary" onClick={() => { void navigator.clipboard?.writeText(w.address).then(() => toast.success("Address copied"), () => toast.error("Could not copy")) }}>{w.address} · {ago(w.at)} · tap to copy</button>
             <Input className="mt-2" placeholder="Payout transaction signature" value={sig[rid(w)] ?? ""} onChange={(e) => setSig({ ...sig, [rid(w)]: e.target.value })} aria-label="Signature" />
             <div className="mt-2 flex gap-2"><Button size="sm" onClick={() => act("adminWithdrawal", { id: rid(w), decision: "paid", signature: sig[rid(w)] })}>Mark paid</Button><Button size="sm" variant="outline" onClick={() => act("adminWithdrawal", { id: rid(w), decision: "reject", note: "Rejected by admin" })}>Reject and refund</Button></div></div>
         ))}
@@ -336,6 +512,8 @@ export function Admin() {
             </>
           })()}
           {sec === "creators" && <CreatorQueue />}
+          {sec === "holds" && <HeldEarnings />}
+          {sec === "chain" && <ChainBalances />}
           {sec === "tasks" && <>
       <Card className="flex flex-col gap-2">
         <div className="font-semibold">Tasks</div>

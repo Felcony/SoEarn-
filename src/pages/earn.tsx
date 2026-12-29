@@ -31,13 +31,13 @@ export function Earn() {
       </Card>
       <Missions />
       <Card className="flex flex-col gap-2 bg-primary/10"><div className="font-semibold">SoEarn Creators</div><div className="text-sm text-muted-foreground">Post about SoEarn on X, YouTube or TikTok and earn up to $4 a post, plus view bonuses.</div><Button asChild variant="outline"><Link to="/hub?tab=creators">Open Creators</Link></Button></Card>
-      <Card className="flex flex-col gap-3">
-        <div className="font-semibold">Creator earnings</div>
+      {est > 0 && <Card className="flex flex-col gap-3">
+        <div className="font-semibold">Earnings to collect</div>
         <div className="grid grid-cols-2 gap-2"><Stat label="Estimated (to collect)" value={<Money micro={est} digits={3} />} /><Stat label="Confirmed" value={<Money micro={conf} digits={3} />} /></div>
         <div className="grid grid-cols-3 gap-2 text-center text-xs"><Stat label="Views" value={(acc ?? []).filter((a) => a.kind === "view").length} sub={`${(by("view") / 1e6).toFixed(3)} USDC`} /><Stat label="Comments" value={(acc ?? []).filter((a) => a.kind === "comment").length} sub={`${(by("comment") / 1e6).toFixed(3)} USDC`} /><Stat label="Other" value={(acc ?? []).filter((a) => ["checkin", "mission", "referral", "creator"].includes(a.kind)).length} sub={`${((by("checkin") + by("mission") + by("referral") + by("creator")) / 1e6).toFixed(3)} USDC`} /></div>
         <Button disabled={busy || est <= 0} onClick={() => act("collect")}>Collect earnings</Button>
-        <div className="text-xs text-muted-foreground">Collected earnings are held as pending for {Math.round((cfg.holdSecs ?? 600) / 60)} minutes, then move to your available balance. Rewards come from the funded pool ({((pool?.balance ?? 0) / 1e6).toFixed(2)} USDC left). Only genuine views from other active users count, up to {cfg.dailyViewCap ?? 100} a day.</div>
-      </Card>
+        <div className="text-xs text-muted-foreground">Collected earnings are held as pending for {Math.round((cfg.holdSecs ?? 600) / 60)} minutes, then move to your available balance. Rewards come from the funded pool ({((pool?.balance ?? 0) / 1e6).toFixed(2)} USDC left). Only genuine views from other active users count{(cfg.dailyViewCap ?? 100) < 100000 ? `, up to ${cfg.dailyViewCap ?? 100} a day` : ""}.</div>
+      </Card>}
       {(acc ?? []).length > 0 && <div className="sr-only">{rid(acc![0])}</div>}
     </Page>
   )

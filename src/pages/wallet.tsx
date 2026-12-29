@@ -5,7 +5,8 @@ import { boot } from "@/lib/bounded"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
-import { Card, Empty, badgeOf, Money, Page, Stat } from "@/components/bits"
+import { Crown } from "lucide-react"
+import { Card, Empty, badgeOf, EMOS_RANKS, Money, NO_EMOS, Page, Stat, UsdcLogo } from "@/components/bits"
 import { ago, rid, toMicro, useApp } from "@/lib/app"
 import { useLive } from "@/hooks/use-live"
 import { confirmSig, latestBlockhash, rpc, sendRaw, usdcAccounts } from "@/lib/rpc"
@@ -23,6 +24,7 @@ export function Wallet() {
   const capp = useCherryApp()
   const address = inCherry ? (cherryPayer(capp) ?? userAddress) : userAddress
   const { data: ledger } = useLive<any[]>(uid ? `ledger/${uid}/items` : null, { sort: { at: -1 }, limit: 100 })
+  const { data: emosDoc } = useLive<{ bal?: number; staked?: number } | null>(uid ? `emos/${uid}` : null)
   const { data: wds } = useLive<any[]>(uid ? "withdrawals" : null, { filter: { userId: uid }, sort: { at: -1 }, limit: 20 })
   const [open, setOpen] = useState(false)
   const [chainAddr, setChainAddr] = useState<string | null>(null)
@@ -31,6 +33,7 @@ export function Wallet() {
   const [addr, setAddr] = useState(profile?.address ?? "")
   const [busy, setBusy] = useState(false)
   const [dep, setDep] = useState(false)
+  useEffect(() => { if (new URLSearchParams(window.location.search).get("deposit")) setDep(true) }, [])
   const [depAmt, setDepAmt] = useState("")
   const [sig, setSig] = useState(() => { try { return localStorage.getItem("soearn_dep_sig") ?? "" } catch { return "" } })
   async function sendDeposit() {
@@ -143,18 +146,41 @@ export function Wallet() {
       <Card className="flex flex-col gap-3">
         <div className="font-semibold">SoEarn balance</div>
         <div className="text-sm text-muted-foreground">Balance</div>
-        <div className="text-4xl font-bold tabular-nums">{((wallet?.available ?? 0) / 1e6).toFixed(2)} <span className="text-lg font-medium text-muted-foreground">USDC</span></div>
+        <div className="text-4xl font-bold tabular-nums">{((wallet?.available ?? 0) / 1e6).toFixed(2)} <span className="inline-flex items-center gap-1.5 text-lg font-medium text-muted-foreground"><UsdcLogo size={22} />USDC</span></div>
         <div className="grid grid-cols-2 gap-2 text-sm">
-          <div className="rounded-lg bg-muted px-3 py-2"><div className="text-xs text-muted-foreground">Withdrawable (earned)</div><div className="font-semibold tabular-nums">{(Math.max(0, (wallet?.available ?? 0) - (wallet?.locked ?? 0)) / 1e6).toFixed(2)}</div></div>
-          <div className="rounded-lg bg-muted px-3 py-2"><div className="text-xs text-muted-foreground">Deposited (use in app)</div><div className="font-semibold tabular-nums">{((wallet?.locked ?? 0) / 1e6).toFixed(2)}</div></div>
+          <div className="rounded-lg bg-muted px-3 py-2"><div className="text-xs text-muted-foreground">Withdrawable (earned)</div><div className="font-semibold tabular-nums"><UsdcLogo size={14} className="mr-1 align-[-2px]" />{(Math.max(0, (wallet?.available ?? 0) - (wallet?.locked ?? 0) - (wallet?.hold ?? 0)) / 1e6).toFixed(2)}</div></div>
+          <div className="rounded-lg bg-muted px-3 py-2"><div className="text-xs text-muted-foreground">Deposited (use in app)</div><div className="font-semibold tabular-nums"><UsdcLogo size={14} className="mr-1 align-[-2px]" />{((wallet?.locked ?? 0) / 1e6).toFixed(2)}</div></div>
         </div>
+        {(wallet?.hold ?? 0) > 0 && (wallet?.holdUntil ?? 0) * 1000 > Date.now() && <div className="rounded-lg bg-muted px-3 py-2 text-sm"><div className="text-xs text-muted-foreground">Under review</div><div className="font-semibold tabular-nums">{((wallet?.hold ?? 0) / 1e6).toFixed(2)} USDC</div></div>}
         <div className="grid grid-cols-2 gap-2"><Stat label="Pending" value={<Money micro={wallet?.pending ?? 0} />} sub={wallet?.pending && wallet.releaseAt ? `releases ${new Date(wallet.releaseAt * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : undefined} /><Stat label="Lifetime earnings" value={<Money micro={wallet?.lifetime ?? 0} />} /></div>
         <div className="flex gap-2">{cfg.deposits && cfg.treasury && <Button className="flex-1" size="lg" onClick={() => setDep(true)}>Add from wallet</Button>}<Button className="flex-1" size="lg" variant={cfg.deposits && cfg.treasury ? "outline" : "default"} onClick={() => setOpen(true)}>Move to wallet</Button>{cfg.faucet && !claimed && <Button className="flex-1" size="lg" variant="outline" onClick={async () => { await run("faucet"); refresh() }}>Get {((cfg.faucetAmount ?? 5e6) / 1e6)} test USDC</Button>}</div>
       </Card>
+      {(() => {
+        const t = Math.round((emosDoc?.bal ?? 0) + (emosDoc?.staked ?? 0))
+        const cur = NO_EMOS.includes(uid ?? "") ? undefined : EMOS_RANKS.find((r) => t >= r.min)
+        const nxt = [...EMOS_RANKS].reverse().find((r) => t < r.min)
+        const pct = nxt ? Math.min(100, Math.round(((t - (cur?.min ?? 0)) / (nxt.min - (cur?.min ?? 0))) * 100)) : 100
+        return (
+          <Card className="flex flex-col gap-3">
+            <div className="flex items-center gap-3">
+              <img src="/emostically-logo.jpg" alt="EMOS" className="size-10 shrink-0 rounded-full ring-1 ring-white/15" />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5"><span className="font-semibold">EMOS IOU</span>{cur && <span className="inline-flex items-center gap-1 rounded-full border px-2 py-px text-[11px] font-bold" style={{ color: cur.c, borderColor: cur.c, background: `${cur.c}26` }}>{!("plain" in cur) && <Crown className="size-3" />}{cur.name}</span>}</div>
+                <div className="text-xs text-muted-foreground">Not withdrawable yet</div>
+              </div>
+              <div className="text-right"><div className="text-lg font-bold tabular-nums">{t.toLocaleString()}</div><div className="text-xs text-muted-foreground">EMOS</div></div>
+            </div>
+            <div className="flex gap-2"><Button className="flex-1" variant="secondary" disabled>Withdraw · coming soon</Button><Button asChild className="flex-1" variant="outline"><Link to="/emos">View EMOS</Link></Button></div>
+            <div className="text-xs text-muted-foreground">Claimable at launch. {nxt ? <>{Math.ceil(nxt.min - t).toLocaleString()} more EMOS for <b style={{ color: nxt.c }}>{nxt.name}</b>{cur ? "" : " (your first badge)"}.</> : "You hold the top rank."}</div>
+            {nxt && <div className="h-1 rounded-full bg-secondary"><div className="h-1 rounded-full bg-primary" style={{ width: `${pct}%` }} /></div>}
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">EMOS is an IOU balance inside SoEarn. It is not an on-chain token yet.</div>
+          </Card>
+        )
+      })()}
       <Card className="flex flex-col gap-2 text-sm">
         <div className="font-semibold">How you get paid</div>
         <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
-          <li>Earn from tasks, views and comments. New earnings show as Pending for about {Math.round((cfg.holdSecs ?? 600) / 60)} minutes, then become Available.</li>
+          <li>Earn from tasks, missions and duels. New earnings show as Pending for about {Math.round((cfg.holdSecs ?? 600) / 60)} minutes, then become Available.</li>
           <li>Minimum withdrawal is {minWd / 1e6} USDC{vOk ? " for verified users" : ", or 1 USDC with a verified badge"}, up to {(cfg.dailyWithdraw ?? 1e8) / 1e6} USDC a day.</li>
           <li>Only money you earned on SoEarn can be withdrawn. Deposits are for use inside the app.</li>
           <li>Each withdrawal is reviewed by an admin, then paid to your Solana address.</li>
@@ -164,9 +190,9 @@ export function Wallet() {
       {mix.length > 0 && <Card className="flex flex-col gap-2"><div className="font-semibold">Earnings breakdown</div>{mix.map(([k, v]) => <div key={k} className="flex justify-between text-sm"><span>{KIND[k] ?? k}</span><Money micro={v} /></div>)}</Card>}
       {!!wds?.length && <Card className="flex flex-col gap-2"><div className="font-semibold">Withdrawals</div>{wds.map((w) => <div key={rid(w)} className="flex justify-between text-sm"><span>{ago(w.at)} ago · <span className="capitalize">{w.status}</span></span><Money micro={w.amount} /></div>)}</Card>}
       <div className="font-semibold">History</div>
-      {!ledger?.length && <Empty title="No transactions yet" hint="Earn from posts, comments, check-ins and tasks." />}
+      {!ledger?.length && <Empty title="No transactions yet" hint="Earn from tasks, missions and duels." />}
       {ledger?.map((l) => (
-        <div key={rid(l)} className="flex items-center justify-between rounded-xl bg-card px-4 py-3 text-sm"><div><div className="font-medium">{l.label || KIND[l.kind]}</div><div className="text-xs text-muted-foreground">{KIND[l.kind] ?? l.kind} · {l.bucket} · {ago(l.at)}</div></div><span className={`tabular-nums font-semibold ${l.amount < 0 ? "" : "text-primary"}`}>{l.amount > 0 ? "+" : ""}{(l.amount / 1e6).toFixed(3)}</span></div>
+        <div key={rid(l)} className="flex items-center justify-between rounded-xl bg-card px-4 py-3 text-sm"><div><div className="font-medium">{l.label || KIND[l.kind]}</div><div className="text-xs text-muted-foreground">{KIND[l.kind] ?? l.kind} · {l.bucket} · {ago(l.at)}</div></div><span className={`tabular-nums font-semibold ${l.amount < 0 ? "" : "text-primary"}`}>{l.amount > 0 ? "+" : ""}<UsdcLogo size={13} className="mx-0.5 align-[-2px]" />{(l.amount / 1e6).toFixed(3)}</span></div>
       ))}
       <Sheet open={dep} onOpenChange={setDep}>
         <SheetContent side="bottom" className="mx-auto max-w-2xl rounded-t-2xl">

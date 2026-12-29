@@ -59,6 +59,21 @@ export async function tokenAccounts(owner: string): Promise<Holding[]> {
   })
 }
 
+const snapCache = new Map<string, { at: number; p: Promise<{ sol: number; holdings: Holding[] }> }>()
+/** SOL balance plus token holdings in one backend call; the same answer is reused for 60 seconds. */
+export function walletSnapshot(owner: string): Promise<{ sol: number; holdings: Holding[] }> {
+  const hit = snapCache.get(owner)
+  if (hit && Date.now() - hit.at < 60_000) return hit.p
+  const p = earn<{ sol: number; t1: any[]; t2: any[] }>("walletSnapshot", { address: owner }).then((r: any) => {
+    if (!r?.ok) throw new Error(r?.error || "Solana network is busy. Try again.")
+    const map = (arr: any[], program: string): Holding[] => (arr ?? []).map((v) => { const i = v.account.data.parsed.info; return { mint: i.mint, amount: Number(i.tokenAmount.uiAmount ?? 0), decimals: i.tokenAmount.decimals, account: v.pubkey, program } })
+    return { sol: Number(r.sol ?? 0) / 1e9, holdings: [...map(r.t1, TOKEN_PROGRAM), ...map(r.t2, TOKEN_2022)] }
+  }).catch((e) => { snapCache.delete(owner); throw e })
+  snapCache.set(owner, { at: Date.now(), p })
+  return p
+}
+export const clearWalletSnapshot = (owner?: string) => { if (owner) snapCache.delete(owner); else snapCache.clear() }
+
 export async function solBalance(owner: string): Promise<number> {
   const r: any = await rpc("getBalance", [owner])
   return (r.value ?? 0) / 1e9

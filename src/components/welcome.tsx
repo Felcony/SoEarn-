@@ -7,7 +7,7 @@ import { useLive } from "@/hooks/use-live"
 import { cn } from "@/lib/utils"
 
 const SLIDES = [
-  { Icon: Coins, title: "Earn on Solana", body: "Do paid tasks, post and comment, answer surveys, sell small services and join battles. Everything is paid in USDC." },
+  { Icon: Coins, title: "Earn on Solana", body: "Do paid tasks, post and comment, answer surveys, sell small services and join creator duels. Everything is paid in USDC." },
   { Icon: Wallet, title: "How money moves", body: "New earnings are held for a short time, then move to your available balance. From there you can use them for your own tasks or withdraw to your Solana address." },
   { Icon: Sparkles, title: "Level up", body: "Posting, commenting, checking in and finishing tasks earn XP. XP raises your level. It isn't money, but it shows you're active." },
 ]

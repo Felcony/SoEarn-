@@ -3,7 +3,7 @@ import { Link } from "react-router"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Page } from "@/components/bits"
+import { Page, EMOS_RANKS } from "@/components/bits"
 import { ago, useApp, USD } from "@/lib/app"
 import { useLive } from "@/hooks/use-live"
 import { cn } from "@/lib/utils"
@@ -190,6 +190,7 @@ export function Emos() {
           <div><div className="flex items-center gap-2 text-3xl font-bold tabular-nums"><EmosLogo size="size-7" />{fmt(bal)}</div><div className="text-xs text-muted-foreground">Available</div></div>
           <div><div className="flex items-center gap-2 text-3xl font-bold tabular-nums text-amber-400"><EmosLogo size="size-7" />{fmt(staked)}</div><div className="text-xs text-muted-foreground">Staked</div></div>
         </div>
+        {(() => { const t = bal + staked; const cur = EMOS_RANKS.find((r) => t >= r.min); const nxt = [...EMOS_RANKS].reverse().find((r) => t < r.min); return <div className="mt-2 text-xs text-muted-foreground">{cur ? <>Your badge: <b style={{ color: cur.c }}>{cur.name}</b></> : "Hold 100 EMOS to get your holder badge"}{nxt && cur ? <> · {Math.ceil(nxt.min - t).toLocaleString()} more EMOS for <b style={{ color: nxt.c }}>{nxt.name}</b></> : ""}</div> })()}
         <Link to="/emos/paper" className="mt-3 flex items-center justify-center gap-2 rounded-xl border border-amber-500/50 bg-amber-500/10 py-2.5 text-sm font-semibold text-amber-400">Read the EMOS litepaper</Link>
         <p className="mt-3 text-xs text-muted-foreground">EMOS IOUs are a claim on the future EMOS token, which powers everything Emostically builds. They become claimable after the token launch. Verified members get 100 EMOS IOU every 35 days while their badge is active.</p>
       </div>

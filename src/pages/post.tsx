@@ -1,5 +1,5 @@
 import { useEffect } from "react"
-import { Link, useNavigate, useParams } from "react-router"
+import { Link, useLocation, useNavigate, useParams } from "react-router"
 import { Button } from "@/components/ui/button"
 import { Avatar, Card } from "@/components/bits"
 import { TokenCard } from "@/components/trade"
@@ -15,6 +15,7 @@ export function PostPage({ id: pid }: { id?: string }) {
   const id = pid ?? p.id ?? ""
   const { uid } = useApp()
   const nav = useNavigate()
+  const loc = useLocation()
   const { busy, go } = useConnect()
   useEffect(() => {
     if (document.querySelector('meta[name="soearn-seo"]')) return
@@ -33,7 +34,7 @@ export function PostPage({ id: pid }: { id?: string }) {
     } catch { /* storage blocked: count once per load */ }
     fetch(`https://soearn-api.bounded.page/pubview?id=${encodeURIComponent(id)}`, { mode: "no-cors" }).catch(() => {})
   }, [uid, id, !!post]) // eslint-disable-line react-hooks/exhaustive-deps
-  if (uid && post) return <Comments post={post} onClose={() => nav("/", { replace: true })} />
+  if (uid && post) return <Comments post={post} onClose={() => { if (loc.key !== "default") nav(-1); else nav("/", { replace: true }) }} />
   return (
     <div className={`mx-auto min-h-svh w-full max-w-2xl px-4 py-6 ${uid ? "" : "pb-64"}`}>
       <div className="sticky top-0 z-20 -mx-4 mb-4 flex items-center justify-between bg-background/95 px-4 py-3 backdrop-blur">

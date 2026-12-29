@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process"
 import { landing } from "./gen_landing.mjs"
 import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync } from "node:fs"
 const APP = "084d74b5c8b1bb9679f54b6b", SITE = "https://soearn.emostically.com"
-const MIN_CHARS = +(process.env.MIN_CHARS ?? 120), MIN_LIKES = +(process.env.MIN_LIKES ?? 1)
+const MIN_CHARS = +(process.env.MIN_CHARS ?? 200), MIN_LIKES = +(process.env.MIN_LIKES ?? 1)
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c])
 const out = execFileSync("npx", ["--prefer-online", "openapps@0.0.185", "data", "get", "--path", "posts", "--limit", "5000", "--json", "--app-id", APP], { maxBuffer: 1 << 29 }).toString()
 const posts = JSON.parse(out).data ?? []
@@ -35,6 +35,16 @@ for (const p of good) {
   writeFileSync(`dist/p/${id}.html`, h)
   urls.push(url)
 }
+
+// The homepage is a single-page app, so its HTML has no text. Add a crawlable summary behind the loading screen; the app replaces it on load.
+{
+  let ix = readFileSync("dist/index.html", "utf8")
+  if (!ix.includes('id="seo-home"')) {
+    const main = `<main id="seo-home" style="max-width:42rem;margin:0 auto;padding:1.5rem;font-family:system-ui,sans-serif;color:#f2f4f3"><h1>SoEarn: earn USDC on Solana with paid tasks, posts and missions</h1><p>SoEarn is a social-earning app on Solana. Complete small paid tasks, post original content, play daily missions and claim a free SKR faucet. Task creators lock USDC in escrow first, and approved work is paid to your balance. Withdraw earned USDC to your own Solana wallet.</p><h2>What you can do on SoEarn</h2><ul><li><a href="${SITE}/solana-task-to-earn.html">Complete Solana tasks to earn USDC</a></li><li><a href="${SITE}/create-tasks-on-solana.html">Create tasks and pay people in USDC</a></li><li><a href="${SITE}/skr-faucet.html">Claim free SKR from the faucet</a></li><li><a href="${SITE}/launch-solana-token-from-post.html">Launch a Solana token from a post</a></li><li><a href="${SITE}/mint-image-nft-solana.html">Mint your image as an NFT</a></li></ul><h2>Common questions</h2><p><a href="${SITE}/is-soearn-legit.html">Is SoEarn legit?</a> <a href="${SITE}/what-is-soearn.html">What is SoEarn?</a> <a href="${SITE}/soearn-vs-zealy.html">SoEarn vs Zealy</a> <a href="${SITE}/best-solana-earn-apps.html">Ways to earn on Solana</a></p></main>`
+    ix = ix.replace('<div id="root">', '<div id="root">' + main)
+    writeFileSync("dist/index.html", ix)
+  }
+}
 // Every minted gallery image appears as their own crawlable pages with an image sitemap entry.
 const gOut = execFileSync("npx", ["--prefer-online", "openapps@0.0.185", "data", "get", "--path", "gallery", "--limit", "5000", "--json", "--app-id", APP], { maxBuffer: 1 << 29 }).toString()
 const gal = (JSON.parse(gOut).data ?? []).filter((g) => g.mint && !g.seoOff && (g.title ?? "").trim().length >= 4 && !PROBLEM.test(g.title ?? "") && /^https:\/\//.test(g.url ?? ""))
@@ -51,7 +61,7 @@ for (const g of gal) {
 }
 writeFileSync("dist/sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">${urls.map((u) => `<url><loc>${u}</loc></url>`).join("")}${imgEntries.join("")}</urlset>\n`)
 console.log(`gallery pages: ${imgEntries.length}`)
-console.log(`posts read: ${posts.length}, indexable: ${urls.length - 10}`)
+console.log(`posts read: ${posts.length}, indexable: ${urls.length - 13}`)
 
 // The Solana dApp Store Android app (xyz.openapps.soearn.web) needs this file at /.well-known/assetlinks.json on every deploy.
 // Source of truth: public/.well-known/assetlinks.json. Never remove it. The deploy stops here if it is wrong or missing.

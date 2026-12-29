@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react"
+import { countryName, flag } from "@/lib/countries"
+import { AffiliatePanel } from "@/components/affiliates"
 import { earn } from "@/lib/bounded"
 import { ArrowLeft, CalendarDays, Pin, Share2 } from "lucide-react"
 import { Link, useNavigate, useParams } from "react-router"
@@ -6,7 +8,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { TipButton } from "@/components/tip"
-import { Avatar, Empty, Verified, badgeOf } from "@/components/bits"
+import { Avatar, Empty, EmosTag, Verified, RankBadge, badgeOf } from "@/components/bits"
 import { MissionMedals } from "@/pages/earn-extras"
 import { VerifySheet } from "@/components/verify"
 import { Settings } from "@/components/shell"
@@ -25,7 +27,7 @@ function PersonRow({ pid, name, onGo }: { pid: string; name: string; onGo: () =>
   return (
     <Link to={`/u/${pid}`} onClick={onGo} className="flex items-center gap-3 border-b py-3">
       <Avatar name={u?.username ?? name} color={u?.avatar} size={44} />
-      <div className="min-w-0 flex-1"><div className="flex items-center gap-1.5 font-semibold"><span className="truncate">{u?.username ?? name}</span><Verified u={u} /></div>{u?.bio && <div className="truncate text-sm text-muted-foreground">{u.bio}</div>}</div>
+      <div className="min-w-0 flex-1"><div className="flex items-center gap-1.5 font-semibold"><span className="truncate">{u?.username ?? name}</span><Verified u={u} /><EmosTag id={pid} /></div>{u?.bio && <div className="truncate text-sm text-muted-foreground">{u.bio}</div>}</div>
     </Link>
   )
 }
@@ -56,8 +58,8 @@ function HolderCard({ uid: creator, name }: { uid: string; name: string }) {
   const [top, setTop] = useState<{ name: string; amount: number }[] | null>(null)
   useEffect(() => {
     if (!tok?.mint || !uid) return
-    earn<any>("holderStatus", { mint: tok.mint }).then((r: any) => setHold(Number(r?.hold ?? 0))).catch(() => {})
-    earn<any>("tokenHolders", { mint: tok.mint }).then((r: any) => setTop(r?.holders ?? [])).catch(() => {})
+    cached(`hs_${tok.mint}`, () => earn<any>("holderStatus", { mint: tok.mint })).then((r: any) => setHold(Number(r?.hold ?? 0))).catch(() => {})
+    cached(`th_${tok.mint}`, () => earn<any>("tokenHolders", { mint: tok.mint })).then((r: any) => setTop(r?.holders ?? [])).catch(() => {})
   }, [tok?.mint, uid])
   if (!tok) return null
   return (
@@ -69,6 +71,15 @@ function HolderCard({ uid: creator, name }: { uid: string; name: string }) {
   )
 }
 
+/** Same answer for 3 minutes, so opening several profiles does not repeat identical backend calls. */
+const memo = new Map<string, { t: number; v: Promise<any> }>()
+function cached<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const h = memo.get(key)
+  if (h && Date.now() - h.t < 180_000) return h.v
+  const v = fn().catch((e) => { memo.delete(key); throw e })
+  memo.set(key, { t: Date.now(), v })
+  return v
+}
 export function Profile() {
   const { id } = useParams()
   const nav = useNavigate()
@@ -76,11 +87,13 @@ export function Profile() {
   const [later, setLater] = useState(() => { try { return Date.now() - Number(localStorage.getItem("vp_later") || 0) < 86400_000 } catch { return false } })
   const [vOpen, setVOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
-  const [tab, setTab] = useState<"posts" | "supporters">("posts")
+  const [tab, setTab] = useState<"posts" | "supporters" | "affiliates">("posts")
   const [cpost, setCpost] = useState<Post | null>(null)
   const [people, setPeople] = useState<"followers" | "following" | "mutual" | null>(null)
   const { data: u, loading } = useLive<P | null>(id ? `users/${id}` : null)
   const { data: following } = useLive<object | null>(uid && id ? `follows/${uid}/list/${id}` : null)
+  const { data: affRaw } = useLive<any[]>(id && u && badgeOf(u as any) === "gold" ? "users" : null, { filter: { affOf: id }, limit: 500 })
+  const affs = (affRaw ?? []).filter((a) => badgeOf(a))
   const { data: theirFollowers } = useLive<any[]>(id && uid && uid !== id ? `followers/${id}/list` : null, { limit: 500 })
   const { data: myFollowing } = useLive<any[]>(id && uid && uid !== id ? `follows/${uid}/list` : null, { limit: 500 })
   const mine = new Set((myFollowing ?? []).map((r) => rid(r)))
@@ -113,20 +126,25 @@ export function Profile() {
           <div className="flex items-center gap-2 pb-1">
             {own ? <Button variant="outline" className="rounded-full font-semibold" onClick={() => setEditOpen(true)}>Edit profile</Button> : <>
               {uid && <TipButton userId={id!} name={u.username} compact />}
+              {uid && <Button className="rounded-full font-semibold" variant="outline" onClick={() => nav(`/messages/${id}`)}>Message</Button>}
               {uid && <Button className="rounded-full font-semibold" variant={following ? "outline" : "default"} onClick={() => run("follow", { userId: id }, { quiet: true })}>{following ? "Following" : "Follow"}</Button>}
             </>}
           </div>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <h1 className="text-2xl font-bold">{u.username}</h1>
-          <Verified u={u} size={22} />
+          <Verified u={u} size={22} /><EmosTag id={id} />
           {own && <button onClick={() => setVOpen(true)} className="flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-semibold">{bk ? "Manage verification" : <><Verified u={{ verified: true, badge: "blue" } as any} size={16} />Get verified</>}</button>}
         </div>
-        <div className="text-muted-foreground">@{u.username} · {rank(u.level)} · Lv {u.level}</div>
+        <div className="flex flex-wrap items-center gap-x-2 text-muted-foreground"><span>@{u.username}</span><RankBadge level={u.level ?? 1} size={20} label /><span>Lv {u.level}</span></div>
         <div className="mt-2"><MissionMedals uid={id!} /></div>
         {u.bio && <p className="mt-3 whitespace-pre-wrap break-words text-[15px]">{u.bio}</p>}
-        {joined && <div className="mt-3 flex items-center gap-1.5 text-sm text-muted-foreground"><CalendarDays className="size-4" />Joined {joined}</div>}
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+          {(u as any).country && <span className="flex items-center gap-1.5"><span className="text-base leading-none">{flag((u as any).country)}</span>{countryName((u as any).country)}</span>}
+          {joined && <span className="flex items-center gap-1.5"><CalendarDays className="size-4" />Joined {joined}</span>}
+        </div>
         <div className="mt-3 flex gap-5 text-sm"><button onClick={() => setPeople("following")}><b>{u.following}</b> <span className="text-muted-foreground">Following</span></button><button onClick={() => setPeople("followers")}><b>{u.followers}</b> <span className="text-muted-foreground">Followers</span></button></div>
+        {own && <div className="-mx-4 mt-3"><AffiliatePanel /></div>}
         {!own && mutual.length > 0 && (
           <button onClick={() => setPeople("mutual")} className="mt-3 flex items-center gap-2 text-left text-sm text-muted-foreground">
             <span className="flex -space-x-2">{mutual.slice(0, 3).map((m) => <MiniAvatar key={rid(m)} pid={rid(m)} name={m.name} />)}</span>
@@ -151,7 +169,7 @@ export function Profile() {
       )}
       {id && <HolderCard uid={id} name={u.username} />}
       <div className="mt-4 flex border-b">
-        {([["posts", `Posts${u.posts ? ` · ${u.posts}` : ""}`], ["supporters", "Supporters"]] as const).map(([k, l]) => (
+        {([["posts", `Posts${u.posts ? ` · ${u.posts}` : ""}`], ...(affs.length ? [["affiliates", `Affiliates · ${affs.length}`]] : []), ["supporters", "Supporters"]] as [typeof tab, string][]).map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)} className={cn("relative flex-1 py-3 text-sm font-semibold", tab === k ? "text-foreground" : "text-muted-foreground")}>{l}{tab === k && <span className="absolute inset-x-6 bottom-0 h-1 rounded-full bg-primary" />}</button>
         ))}
       </div>
@@ -161,6 +179,15 @@ export function Profile() {
           {list.map((p) => <PostCard key={rid(p)} post={p} onComment={setCpost} />)}
           {!list.length && !showPinned && <div className="py-10"><Empty title="No posts yet" /></div>}
         </>}
+        {tab === "affiliates" && affs.map((a) => (
+          <Link key={rid(a)} to={`/u/${rid(a)}`} className="flex items-start gap-3 border-b py-3">
+            <Avatar name={a.username} color={a.avatar} size={48} />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-x-1 font-semibold">{a.username}<Verified u={a} size={16} /></div>
+              {a.bio && <div className="line-clamp-2 break-words text-sm text-muted-foreground">{a.bio}</div>}
+            </div>
+          </Link>
+        ))}
         {tab === "supporters" && (sup?.length ? sup.map((s) => (
           <div key={rid(s)} className="flex items-center justify-between border-b py-3 text-sm"><span className="flex items-center gap-2"><Avatar name={s.name} color={s.avatar} size={32} />{s.name}{s.total >= 1_000_000 && <span className="rounded-full bg-primary/15 px-2 py-0.5 text-xs text-primary">Supporter</span>}</span><span>{(s.total / 1e6).toFixed(2)} USDC</span></div>
         )) : <div className="py-10"><Empty title="No supporters yet" /></div>)}

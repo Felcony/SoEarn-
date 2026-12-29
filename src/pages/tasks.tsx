@@ -6,7 +6,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { Card, Empty, badgeOf, ImagePicker, Money, Page, Pill, Stat, shrinkProof, Linkify, ZoomImage } from "@/components/bits"
+import { Card, Empty, badgeOf, ImagePicker, Money, Page, Pill, Stat, shrinkProof, Linkify, ZoomImage, UsdcLogo } from "@/components/bits"
 import { ago, rid, toMicro, useApp, usd, type Task } from "@/lib/app"
 import { useLive } from "@/hooks/use-live"
 import { uploadImage } from "@/lib/upload"
@@ -101,7 +101,7 @@ function TaskSheet({ t, onClose }: { t: Task | null; onClose: () => void }) {
                 <div className="flex gap-2"><Button variant="outline" className="flex-1" onClick={() => setEdit(false)}>Cancel</Button><Button className="flex-1" disabled={busy || et.trim().length < 4 || ei.trim().length < 10} onClick={async () => { const r = await run("taskEdit", { taskId: tid, title: et, instructions: ei }); if (r.ok) setEdit(false) }}>Save</Button></div>
               </div>
             )}
-            <div className="grid grid-cols-3 gap-2"><Stat label="Reward" value={usd(t.reward, 3)} sub="USDC" /><Stat label="Slots left" value={t.slots - t.filled} sub={`of ${t.slots}`} /><Stat label="Ends" value={new Date(t.deadline * 1000).toLocaleDateString()} /></div>
+            <div className="grid grid-cols-3 gap-2"><Stat label="Reward" value={usd(t.reward, 3)} sub={<span className="inline-flex items-center gap-1"><UsdcLogo size={12} />USDC</span>} /><Stat label="Slots left" value={t.slots - t.filled} sub={`of ${t.slots}`} /><Stat label="Ends" value={new Date(t.deadline * 1000).toLocaleDateString()} /></div>
             <div className="grid grid-cols-3 gap-2 text-center text-[11px] text-muted-foreground">
               {["1 Do the steps below", "2 Upload your proof", "3 Get paid when approved"].map((x) => <div key={x} className="rounded-xl bg-secondary/60 px-2 py-2">{x}</div>)}
             </div>
@@ -134,26 +134,42 @@ function TaskSheet({ t, onClose }: { t: Task | null; onClose: () => void }) {
   )
 }
 
+// Reviews run one at a time across the whole page: two at once change the same task and one is refused.
+let reviewChain: Promise<unknown> = Promise.resolve()
+const queueReview = (fn: () => Promise<unknown>) => { const p = reviewChain.then(fn, fn); reviewChain = p.catch(() => undefined); return p }
+
 function Review({ t }: { t: Task }) {
   const { run } = useApp()
   const tid = rid(t)
+  const [busy, setBusy] = useState<string[]>([])
   const { data: all } = useLive<any[]>(`submissions/${tid}/list`, { limit: 100 })
   const subs = (all ?? []).filter((x) => x.status === "submitted")
   const done = (all ?? []).filter((x) => x.status === "approved" || x.status === "rejected")
   const [showDone, setShowDone] = useState(false)
   const [why, setWhy] = useState("")
+  const review = (wid: string, approve: boolean) => {
+    if (busy.includes(wid)) return
+    setBusy((b) => [...b, wid])
+    const data = { taskId: tid, workerId: wid, approve, ...(approve ? {} : { reason: why }) }
+    void queueReview(async () => {
+      let r = await run("taskReview", data, { quiet: true })
+      if (!r.ok && /denied by policy|try again/i.test(String(r.error ?? ""))) { await new Promise((x) => setTimeout(x, 1500)); r = await run("taskReview", data, { quiet: true }) }
+      if (r.ok) toast.success(r.message ?? "Done.")
+      else toast.error(r.error ?? "That did not work.")
+    }).finally(() => setBusy((b) => b.filter((x) => x !== wid)))
+  }
   return (
     <Card className="flex flex-col gap-3">
       <div className="flex items-start justify-between gap-2"><div className="font-semibold">{t.title}</div><span className="rounded-full bg-secondary px-2.5 py-1 text-xs capitalize">{t.status}</span></div>
       <div className="grid grid-cols-3 gap-2">
-        <Stat label="Budget" value={usd(t.budget)} sub={`${usd(t.escrow)} left`} /><Stat label="Joined" value={t.filled} sub={`of ${t.slots}`} /><Stat label="Approved" value={t.approved} sub={`${t.pending} pending · ${t.rejected} rejected`} />
+        <Stat label="Budget" value={<span className="inline-flex items-center gap-1.5"><UsdcLogo size={18} />{usd(t.budget)}</span>} sub={<span className="inline-flex items-center gap-1"><UsdcLogo size={12} />{usd(t.escrow)} left</span>} /><Stat label="Joined" value={t.filled} sub={`of ${t.slots}`} /><Stat label="Approved" value={t.approved} sub={`${t.pending} pending · ${t.rejected} rejected`} />
       </div>
       {subs?.map((s) => (
         <div key={rid(s)} className="rounded-xl bg-secondary/60 p-3 text-sm">
           <div className="font-medium">{s.workerName} <span className="font-normal text-muted-foreground">{ago(s.at)}</span></div>
           <div className="mt-1 break-words"><Linkify text={s.proof} /></div>{s.img0 && <ZoomImage src={[s.img0, s.img1, s.img2, s.img3].filter(Boolean).join("")} alt="Submitted proof" className="mt-2 max-h-72 w-full rounded-lg object-contain" />}
           <Input className="mt-2" value={why} onChange={(e) => setWhy(e.target.value)} placeholder="Reason if rejecting" aria-label="Rejection reason" />
-          <div className="mt-2 flex gap-2"><Button size="sm" onClick={() => run("taskReview", { taskId: tid, workerId: rid(s), approve: true })}>Approve and pay</Button><Button size="sm" variant="outline" onClick={() => run("taskReview", { taskId: tid, workerId: rid(s), approve: false, reason: why })}>Reject</Button></div>
+          <div className="mt-2 flex gap-2"><Button size="sm" disabled={busy.includes(rid(s))} onClick={() => review(rid(s), true)}>{busy.includes(rid(s)) ? "Working…" : "Approve and pay"}</Button><Button size="sm" variant="outline" disabled={busy.includes(rid(s))} onClick={() => review(rid(s), false)}>Reject</Button></div>
         </div>
       ))}
       {!subs.length && <div className="text-sm text-muted-foreground">No submissions waiting for review.</div>}
@@ -182,7 +198,8 @@ function Create({ onDone }: { onDone: () => void }) {
   const fee = Math.ceil((total * (cfg.taskFeeBps ?? 1000)) / 10000)
   const short = (wallet?.available ?? 0) < total + fee
   async function go() {
-    if (toMicro(f.reward) < 100000) { toast.error("Minimum reward is 0.10 USDC per task."); return }
+    const minR = uid === "qJES0azXntYpaOXKJ97NUoA9hjluOIju" ? 10000 : 100000
+    if (toMicro(f.reward) < minR) { toast.error(minR < 100000 ? "Minimum reward is 0.01 USDC per task." : "Minimum reward is 0.10 USDC per task."); return }
     setBusy(true)
     let iconUp: { path: string; url: string } | undefined
     try { if (iconFile && uid) iconUp = await uploadImage(iconFile, uid) } catch (e) { setBusy(false); toast.error((e as Error).message); return }
@@ -206,7 +223,7 @@ function Create({ onDone }: { onDone: () => void }) {
       <L l="Instructions"><Textarea value={f.instructions} onChange={(e) => set("instructions", e.target.value)} maxLength={800} className="min-h-28" placeholder={"1. Open the link below\n2. Do the action (follow, like, sign up...)\n3. Upload a screenshot as proof"} /><div className="mt-1 text-xs text-muted-foreground">Tip: Markdown works: **bold**, - bullets, 1. numbered steps, [link](https://…). Say exactly what proof people should upload. Clear tasks get approved faster.</div></L>
       <L l="Reference link (optional)"><Input value={f.link} onChange={(e) => set("link", e.target.value)} placeholder="https://" inputMode="url" /></L>
       <div className="grid grid-cols-3 gap-2">
-        <L l="Reward per task (USDC, min 0.10)"><Input value={f.reward} onChange={(e) => set("reward", e.target.value)} inputMode="decimal" /></L>
+        <L l={`Reward per task (USDC, min ${uid === "qJES0azXntYpaOXKJ97NUoA9hjluOIju" ? "0.01" : "0.10"})`}><Input value={f.reward} onChange={(e) => set("reward", e.target.value)} inputMode="decimal" /></L>
         <L l="Slots"><Input value={f.slots} onChange={(e) => set("slots", e.target.value)} inputMode="numeric" /></L>
         <L l="Days open"><Input value={f.days} onChange={(e) => set("days", e.target.value)} inputMode="numeric" /></L>
       </div>
@@ -226,6 +243,12 @@ function Create({ onDone }: { onDone: () => void }) {
   )
 }
 
+/** True once per 15 minutes per key on this device, so list housekeeping does not call the backend on every visit. */
+const due = (kind: string) => (id: string) => {
+  const k = `hk_${kind}_${id}`
+  try { const last = Number(localStorage.getItem(k) || 0); if (Date.now() - last < 900_000) return false; localStorage.setItem(k, String(Date.now())) } catch { /* storage blocked: allow */ }
+  return true
+}
 export function Tasks() {
   const { uid, run } = useApp()
   const [tab, setTab] = useState<"browse" | "work" | "mine" | "create">("browse")
@@ -235,9 +258,16 @@ export function Tasks() {
   const { data: tasks, loading } = useLive<Task[]>("tasks", { filter: { status: "active" }, sort: { createdAt: -1 }, limit: 60 })
   const { data: mine } = useLive<Task[]>(uid ? "tasks" : null, { filter: { creatorId: uid }, sort: { createdAt: -1 }, limit: 40 })
   const { data: works } = useLive<any[]>(uid ? `works/${uid}/list` : null, { limit: 100 })
-  useEffect(() => { for (const w of (works ?? []).filter((x) => x.status === "submitted").slice(0, 5)) void run("taskSweep", { taskId: rid(w) }, { quiet: true }) }, [works?.length]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Housekeeping runs as ONE backend call per list, and each task is only re-checked every 15 minutes per device.
+  useEffect(() => {
+    const ids = (works ?? []).filter((x) => x.status === "submitted").map((w) => rid(w)).filter(due("sw")).slice(0, 5)
+    if (ids.length) void run("taskSweepMany", { taskIds: ids }, { quiet: true })
+  }, [works?.length]) // eslint-disable-line react-hooks/exhaustive-deps
   const staleKey = (tasks ?? []).filter((x) => x.filled > (x.approved ?? 0) + (x.pending ?? 0)).slice(0, 12).map((x) => rid(x)).join(",")
-  useEffect(() => { for (const id of staleKey.split(",").filter(Boolean)) void run("taskRelease", { taskId: id }, { quiet: true }) }, [staleKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const ids = staleKey.split(",").filter(Boolean).filter(due("tr"))
+    if (ids.length) void run("taskReleaseMany", { taskIds: ids }, { quiet: true })
+  }, [staleKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const statusOf = useMemo(() => new Map((works ?? []).map((w) => [rid(w), w.status as string])), [works])
   const shown = useMemo(() => {
     const l = (tasks ?? []).filter((t) => (cat === "All" || t.category === cat) && t.slots > t.filled && t.deadline > Date.now() / 1000)

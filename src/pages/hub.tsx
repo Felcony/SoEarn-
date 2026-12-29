@@ -53,8 +53,8 @@ export function Hub() {
         <div className="flex items-center gap-3"><img src="/emostically-logo.jpg" alt="EMOS" className="size-11 shrink-0 rounded-full ring-2 ring-white/10" /><div><div className="font-semibold">EMOS IOU</div><div className="text-xs text-muted-foreground">Ecosystem token powering everything Emostically build</div></div></div>
         <span className="text-sm font-semibold text-primary">Open</span>
       </Link>
-      <Link to="/battles" className="flex items-center justify-between rounded-2xl border border-primary/40 bg-card px-4 py-4">
-        <div><div className="font-semibold">Creator battles</div><div className="text-xs text-muted-foreground">Create a battle with a USDC prize, or enter one and win by votes.</div></div>
+      <Link to="/duels" className="flex items-center justify-between rounded-2xl border border-primary/40 bg-card px-4 py-4">
+        <div className="flex items-center gap-3"><img src="/duels-logo.png" alt="Creator duels" className="size-11 shrink-0 rounded-full ring-2 ring-white/10" /><div><div className="font-semibold">Creator duels</div><div className="text-xs text-muted-foreground">Stake USDC against another creator. 48 hours of votes, winner takes the pot.</div></div></div>
         <span className="text-sm font-semibold text-primary">Open</span>
       </Link>
       <div data-tabs className="grid grid-cols-4 gap-1.5">

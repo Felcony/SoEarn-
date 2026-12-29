@@ -1,3 +1,4 @@
+import { tapLink } from "@/components/tx-receipt"
 import { Fragment, type ReactNode } from "react"
 
 // A small, safe Markdown renderer (no HTML injection): headings, bold, italic, code, links, bullet and numbered lists.
@@ -8,11 +9,11 @@ function inline(text: string, key: string): ReactNode[] {
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index))
     const k = `${key}${i++}`
-    if (m[2]) out.push(<a key={k} href={m[3]} target="_blank" rel="noreferrer noopener" className="text-primary underline">{m[2]}</a>)
+    if (m[2]) { const href = m[3]; out.push(<a key={k} href={href} target="_blank" rel="noreferrer noopener" className="text-primary underline" onClick={(e) => { tapLink(e, href) }}>{m[2]}</a>) }
     else if (m[4]) out.push(<strong key={k}>{m[4]}</strong>)
     else if (m[5]) out.push(<code key={k} className="rounded bg-secondary px-1 py-0.5 text-[0.85em]">{m[5]}</code>)
     else if (m[6]) out.push(<em key={k}>{m[6]}</em>)
-    else if (m[7]) { const t = m[7].match(/^(.*?)([.,;:!?)\]]*)$/); const u = t ? t[1] : m[7]; out.push(<Fragment key={k}><a href={u} target="_blank" rel="noreferrer noopener" className="break-all text-primary underline">{u}</a>{t ? t[2] : ""}</Fragment>) }
+    else if (m[7]) { const t = m[7].match(/^(.*?)([.,;:!?)\]]*)$/); const u = t ? t[1] : m[7]; out.push(<Fragment key={k}><a href={u} target="_blank" rel="noreferrer noopener" className="break-all text-primary underline" onClick={(e) => { tapLink(e, u) }}>{u}</a>{t ? t[2] : ""}</Fragment>) }
     last = m.index + m[0].length
   }
   if (last < text.length) out.push(text.slice(last))

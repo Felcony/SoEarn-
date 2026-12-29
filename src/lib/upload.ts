@@ -1,8 +1,8 @@
 import { boot } from "@/lib/bounded"
 
-export const MAX_W = 2000
+export const MAX_W = 1280
 
-/** Resize to at most 2000px wide (never enlarge) and re-encode as JPEG. */
+/** Resize to at most 1280px wide (never enlarge) and re-encode as JPEG. */
 export async function resizeImage(file: Blob, maxW = MAX_W): Promise<File> {
   const url = URL.createObjectURL(file)
   try {
@@ -11,7 +11,7 @@ export async function resizeImage(file: Blob, maxW = MAX_W): Promise<File> {
     const c = document.createElement("canvas")
     c.width = Math.max(1, Math.round(img.naturalWidth * scale)); c.height = Math.max(1, Math.round(img.naturalHeight * scale))
     c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height)
-    const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, "image/jpeg", 0.82))
+    const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, "image/jpeg", 0.78))
     if (!blob) throw new Error("Could not process that image.")
     return new File([blob], "image.jpg", { type: "image/jpeg" })
   } finally { URL.revokeObjectURL(url) }

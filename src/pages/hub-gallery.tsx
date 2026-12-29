@@ -1,7 +1,7 @@
 import { earn } from "@/lib/bounded"
 import { useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
-import { Heart, ImagePlus, Trash2 } from "lucide-react"
+import { Heart, ImagePlus, Trash2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Avatar, Card, Tick } from "@/components/bits"
@@ -16,6 +16,7 @@ function Item({ it, mine, admin }: { it: any; mine: boolean; admin: boolean }) {
   const { data: liked } = useLive<object | null>(uid ? `galleryLikes/${id}/by/${uid}` : null)
   const { address } = useApp()
   const [ask, setAsk] = useState(false)
+  const [big, setBig] = useState(false)
   const [busy, setBusy] = useState(false)
   async function mint() {
     if (!address || !uid) return
@@ -33,7 +34,16 @@ function Item({ it, mine, admin }: { it: any; mine: boolean; admin: boolean }) {
   }
   return (
     <div className="overflow-hidden rounded-2xl bg-secondary/60">
-      <img src={it.url} alt={it.title || "Gallery image"} loading="lazy" decoding="async" className="aspect-square w-full object-cover" />
+      <button type="button" className="block w-full" onClick={() => setBig(true)} aria-label="View photo"><img src={it.url} alt={it.title || "Gallery image"} loading="lazy" decoding="async" className="aspect-square w-full object-cover" /></button>
+      {big && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/95 p-3" onClick={() => setBig(false)}>
+          <button type="button" className="absolute right-3 top-3 rounded-full bg-white/10 p-2 text-white" aria-label="Close" onClick={() => setBig(false)}><X className="size-5" /></button>
+          <div className="flex max-h-full max-w-full flex-col items-center gap-2">
+            <img src={it.url} alt={it.title || "Gallery image"} className="max-h-[80vh] max-w-full rounded-lg object-contain" />
+            {(it.title || it.authorName) && <div className="text-center text-sm text-white/80">{it.title}{it.title && it.authorName ? " · " : ""}{it.authorName ? `@${it.authorName}` : ""}</div>}
+          </div>
+        </div>
+      )}
       <div className="flex flex-col gap-1 p-2.5">
         {!!it.pinnedAt && <div className="text-[11px] font-semibold text-primary">📌 Pinned by SoEarn</div>}
         {it.title && <div className="truncate text-sm font-semibold">{it.title}</div>}
@@ -61,7 +71,8 @@ function Item({ it, mine, admin }: { it: any; mine: boolean; admin: boolean }) {
 
 export function Gallery() {
   const { uid, run, admin } = useApp()
-  const { data } = useLive<any[]>("gallery", { sort: { createdAt: -1 }, limit: 60 })
+  const [limit, setLimit] = useState(60)
+  const { data } = useLive<any[]>("gallery", { sort: { createdAt: -1 }, limit })
   const [title, setTitle] = useState("")
   const [file, setFile] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
@@ -96,7 +107,7 @@ export function Gallery() {
         </Card>
       )}
       {!data ? <Card className="text-sm text-muted-foreground">Loading…</Card> : !data.length ? <Card className="text-sm text-muted-foreground">No items yet. Be the first to share something.</Card> : (
-        <div className="grid grid-cols-2 gap-2">{[...data].sort((a, b) => (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0)).map((it) => <Item key={rid(it)} it={it} mine={it.authorId === uid} admin={!!admin} />)}</div>
+        <><div className="grid grid-cols-2 gap-2">{[...data].sort((a, b) => (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0)).map((it) => <Item key={rid(it)} it={it} mine={it.authorId === uid} admin={!!admin} />)}</div>{data.length >= limit && <button onClick={() => setLimit((n) => n + 120)} className="mt-1 w-full rounded-full bg-secondary py-3 text-sm font-semibold">Show older items</button>}</>
       )}
     </div>
   )

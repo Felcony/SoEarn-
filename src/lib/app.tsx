@@ -17,7 +17,7 @@ export const usd = (micro: number | undefined, digits = 2) => ((micro ?? 0) / US
 export const toMicro = (v: string) => Math.round(Number(v) * USD)
 
 export type Profile = { cover?: string; username: string; avatar: string; bio: string; verified: boolean; badge?: string; badgeUntil?: number; xp: number; level: number; followers: number; following: number; posts: number; joinedAt: number; address?: string }
-export type Wallet = { available: number; pending: number; lifetime: number; releaseAt: number; locked?: number }
+export type Wallet = { available: number; pending: number; lifetime: number; releaseAt: number; locked?: number; hold?: number; holdUntil?: number }
 export type Cfg = Record<string, any>
 export type Post = { _key?: string; id?: string; authorId: string; authorName: string; avatar: string; text: string; createdAt: number; likes: number; comments: number; views: number; eligibleViews: number; img0?: string; img1?: string; img2?: string; img3?: string; quoteOf?: string; reposts?: number }
 export type Task = { icon?: string; minFollowers?: number; campaign?: boolean; imageProof?: boolean; _key?: string; id?: string; creatorId: string; creatorName: string; title: string; instructions: string; category: string; reward: number; slots: number; filled: number; approved: number; pending: number; rejected: number; escrow: number; budget: number; verify: string; proof: string; link: string; deadline: number; status: string; createdAt: number }
@@ -50,17 +50,22 @@ export function ago(t: number) {
   if (s < 86400) return `${Math.floor(s / 3600)}h`
   return `${Math.floor(s / 86400)}d`
 }
-// Rank changes every several levels, with wider gaps as you climb. Legend has no top: it counts up every 50 levels.
-const RANKS: [number, string][] = [[1, "Rookie"], [5, "Bronze"], [10, "Silver"], [20, "Gold"], [35, "Platinum"], [50, "Diamond"], [75, "Master"], [100, "Grandmaster"]]
-export const rank = (level: number) => {
+// 13 permanent ranks. The rank name comes from the level; levels themselves never stop counting.
+export const RANK_LIST: { from: number; name: string }[] = [
+  { from: 1, name: "Newcomer" }, { from: 11, name: "Connector" }, { from: 26, name: "Contributor" }, { from: 51, name: "Creator" },
+  { from: 101, name: "Explorer" }, { from: 201, name: "Pathfinder" }, { from: 351, name: "Builder" }, { from: 501, name: "Guardian" },
+  { from: 751, name: "Catalyst" }, { from: 1001, name: "Pioneer" }, { from: 2001, name: "Ecosystem Leader" }, { from: 5001, name: "Architect" },
+  { from: 10001, name: "SoEarn Legend" },
+]
+export const rankIndex = (level: number) => {
   const n = Math.max(1, Math.floor(level || 1))
-  if (n >= 150) return n >= 200 ? `Legend ${Math.floor((n - 150) / 50) + 1}` : "Legend"
-  let name = RANKS[0][1]
-  for (const [from, r] of RANKS) if (n >= from) name = r
-  return name
+  let i = 0
+  RANK_LIST.forEach((r, k) => { if (n >= r.from) i = k })
+  return i
 }
+export const rank = (level: number) => RANK_LIST[rankIndex(level)].name
 
-
+import { SharedFeeds } from "@/lib/shared-feeds"
 export function AppProvider({ children }: { children: ReactNode }) {
   const { user, loading } = useUser()
   const uid = user?.id ?? null
@@ -97,14 +102,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!uid || !profile) return
     refresh()
-    const tick = () => { if (document.visibilityState === "visible") void refresh() }
-    const t = setInterval(tick, 300_000)
+    // Settings load once on open, and again only when the app comes back after a long time away.
+    let hiddenAt = 0
+    const tick = () => {
+      if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return }
+      if (hiddenAt && Date.now() - hiddenAt > 900_000) void refresh()
+      hiddenAt = 0
+    }
     document.addEventListener("visibilitychange", tick)
-    return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick) }
+    return () => { document.removeEventListener("visibilitychange", tick) }
   }, [uid, profile?.username, refresh]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const run: Ctx["run"] = useCallback(async (action, data = {}, opts) => {
-    if (action !== "presence" && action !== "me") clickBuffer[action] = (clickBuffer[action] ?? 0) + 1
+    if (action !== "presence" && action !== "me" && action !== "viewBatch") clickBuffer[action] = (clickBuffer[action] ?? 0) + 1
     const r = await earn(action, data)
     if (!opts?.quiet) {
       if (!r.ok) toast.error(r.error ?? "That did not work.")
@@ -117,5 +127,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     uid, address: (inCherry ? cherryPayer(cherryApp as any) : null) ?? (user as any)?.address ?? null, email: (user as any)?.email ?? null, loading: loading || (!!uid && pl), profile: profile ?? (uid && !pl ? null : undefined),
     wallet: wallet ?? undefined, cfg: meta.cfg, admin: meta.admin, suspended: meta.suspended, run, refresh, inCherry, cherryErr,
   }), [uid, user, loading, pl, profile, wallet, meta, run, refresh])
-  return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>
+  const { data: verifiedAll } = useLive<any[]>("users", { filter: { verified: true }, limit: 300 })
+  const { data: emosAll } = useLive<any[]>("emosBoard", { limit: 500 })
+  const feeds = useMemo(() => ({ verified: verifiedAll, emos: emosAll }), [verifiedAll, emosAll])
+  return <AppCtx.Provider value={value}><SharedFeeds.Provider value={feeds}>{children}</SharedFeeds.Provider></AppCtx.Provider>
 }

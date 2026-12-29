@@ -3,7 +3,7 @@ import { Copy } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Card, Empty, Page } from "@/components/bits"
+import { Card, Empty, Page, UsdcLogo } from "@/components/bits"
 import { ago, rid, useApp } from "@/lib/app"
 import { useLive } from "@/hooks/use-live"
 
@@ -67,8 +67,8 @@ export function CreatorsPanel() {
             return (
               <div key={rid(p)} className="flex flex-col gap-1 rounded-lg bg-secondary/50 p-3 text-sm">
                 <div className="flex items-center justify-between"><a href={p.url} target="_blank" rel="noreferrer noopener" className="truncate pr-2 underline">{p.platform} · {ago(p.at)}</a><span className="shrink-0 font-semibold">{STATUS[p.status] ?? p.status}</span></div>
-                {p.status === "approved" && <div className="flex items-center justify-between"><span>Score {p.score} · {(p.reward / 1e6).toFixed(2)} USDC</span>{left > 0 ? <span className="text-muted-foreground">unlocks in {Math.ceil(left / 86400)}d</span> : <Button size="sm" disabled={busy} onClick={() => go("creatorCollect", { id: rid(p) })}>Unlock reward</Button>}</div>}
-                {p.status === "paid" && <div>Score {p.score} · {((p.reward + (p.bonus ?? 0)) / 1e6).toFixed(2)} USDC{p.bonus ? ` (incl. ${(p.bonus / 1e6).toFixed(2)} view bonus)` : ""}</div>}
+                {p.status === "approved" && <div className="flex items-center justify-between"><span>Score {p.score} · {(p.reward / 1e6).toFixed(2)} <UsdcLogo size={14} />USDC</span>{left > 0 ? <span className="text-muted-foreground">unlocks in {Math.ceil(left / 86400)}d</span> : <Button size="sm" disabled={busy} onClick={() => go("creatorCollect", { id: rid(p) })}>Unlock reward</Button>}</div>}
+                {p.status === "paid" && <div>Score {p.score} · {((p.reward + (p.bonus ?? 0)) / 1e6).toFixed(2)} <UsdcLogo size={14} />USDC{p.bonus ? ` (incl. ${(p.bonus / 1e6).toFixed(2)} view bonus)` : ""}</div>}
                 {p.note && <div className="text-xs text-muted-foreground">{p.note}</div>}
               </div>
             )

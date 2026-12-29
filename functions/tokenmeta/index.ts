@@ -10,5 +10,5 @@ export default async function tokenmeta(req: Request, ctx: any): Promise<Respons
   const img = `https://soearn-api.bounded.page/tokenimg?id=${id}.png`
   const site = `${APP}/p/${m.postId}`
   const body = { name: m.name, symbol: m.symbol, description: m.description || `${m.name} launched on SoEarn`, image: img, external_url: site, website: site, twitter: m.x || undefined, telegram: m.tg || undefined, extensions: { website: site, twitter: m.x || undefined, telegram: m.tg || undefined }, properties: { category: "image", files: [{ uri: img, type: "image/png" }] } }
-  return new Response(JSON.stringify(body), { headers: { "content-type": "application/json", "access-control-allow-origin": "*", "cache-control": "public, max-age=300" } })
+  return new Response(JSON.stringify(body), { headers: { "content-type": "application/json", "access-control-allow-origin": "*", "cache-control": "public, max-age=86400, s-maxage=86400" } })
 }

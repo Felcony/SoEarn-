@@ -1,9 +1,10 @@
+import { COUNTRIES, countryName, deviceTz, flag, guessCountry } from "@/lib/countries"
 import { SwapWin } from "@/components/swap-win"
 import { useEffect, useRef, useState } from "react"
 import { Suspense } from "react"
 import { NavLink, Outlet, Link, useLocation } from "react-router"
-import { replayViews } from "@/pages/feed"
-import { Bell, Flame, Trophy, MessageSquare, Check, Sparkles, Zap, Wallet as WalletIcon, Compass, Shield, LogOut, UserRound, X } from "lucide-react"
+import { replayViews, resumeViews } from "@/pages/feed"
+import { Bell, Flame, Search, Trophy, MessageSquare, Check, Sparkles, Zap, Wallet as WalletIcon, Compass, Shield, LogOut, UserRound, X } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -13,6 +14,8 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { uploadImage } from "@/lib/upload"
 import { InstallBanner, InstallButton } from "@/components/install"
 import { Avatar, PhotoPicker, Skeleton } from "@/components/bits"
+import { TxReceipt } from "@/components/tx-receipt"
+import { UserSearch } from "@/components/user-search"
 import { restoreScroll, saveSpot } from "@/lib/resume"
 import { VerifySheet } from "@/components/verify"
 import { Welcome } from "@/components/welcome"
@@ -112,10 +115,11 @@ export function Register() {
     })()
     return () => { off = true }
   }, [run, refresh])
+  const [country, setCountry] = useState<string>(guessCountry(deviceTz()))
   async function go() {
     setBusy(true)
     const ref = new URLSearchParams(location.search).get("ref") || localStorage.getItem("soearn_ref") || ""
-    const r = await run("register", { username: name.trim().toLowerCase(), ref, avatar: photo })
+    const r = await run("register", { username: name.trim().toLowerCase(), ref, avatar: photo, tz: deviceTz(), country })
     setBusy(false)
     if (r.ok) refresh()
   }
@@ -129,7 +133,13 @@ export function Register() {
       <p className="text-center text-xs text-muted-foreground">A profile picture is required. It is public.</p>
       <p className="text-sm text-muted-foreground">Username: 3 to 16 characters, letters, numbers and underscores. This is public.</p>
       <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="username" aria-label="Username" autoCapitalize="none" />
-      <Button size="lg" disabled={busy || name.length < 3 || !photo} onClick={go}>{photo ? "Create profile" : "Add a picture to continue"}</Button>
+      <label className="text-sm font-medium">Country (set once, cannot be changed later)
+        <select value={country} onChange={(e) => setCountry(e.target.value)} aria-label="Country" className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm">
+          <option value="">Select your country</option>
+          {COUNTRIES().map((c) => <option key={c.code} value={c.code}>{flag(c.code)} {c.name}</option>)}
+        </select>
+      </label>
+      <Button size="lg" disabled={busy || name.length < 3 || !photo || !country} onClick={go}>{photo ? "Create profile" : "Add a picture to continue"}</Button>
       <Button variant="ghost" onClick={() => signOut()}>Sign out</Button>
     </div>
   )
@@ -193,27 +203,46 @@ function usePresence() {
   tab.current = pathname.split("/")[1] || "feed"
   const lastTouch = useRef(Date.now())
   const was = useRef(false)
-  useEffect(() => {
-    if (uid && document.visibilityState === "visible") void run("presence", { tab: pathname.split("/")[1] || "feed", nav: true, clicks: takeClicks() }, { quiet: true })
-  }, [uid, pathname, run])
+  // Pages opened are counted here and sent with the next heartbeat, instead of one call per navigation.
+  const visited = useRef<Record<string, number>>({})
   useEffect(() => {
     if (!uid) return
-    const touch = () => { lastTouch.current = Date.now() }
+    const k = (pathname.split("/")[1] || "feed").replace(/[^a-z0-9_-]/gi, "").slice(0, 20) || "feed"
+    visited.current[k] = (visited.current[k] ?? 0) + 1
+  }, [uid, pathname])
+  useEffect(() => {
+    if (!uid) return
+    // No timer: a real action (tap, scroll, key) sends the heartbeat, at most once every 10 minutes.
+    let lastBeat = 0, sending = false
+    const beat = async () => {
+      if (sending || document.visibilityState !== "visible") return
+      sending = true
+      lastBeat = Date.now()
+      try {
+        const seenTabs = visited.current
+        visited.current = {}
+        const r = await run<{ qualified: boolean }>("presence", { tab: tab.current, visited: seenTabs, clicks: takeClicks() }, { quiet: true })
+        if (r.ok && r.qualified && !was.current) { was.current = true; void replayViews(run as never) }
+      } finally { sending = false }
+    }
+    const touch = () => { lastTouch.current = Date.now(); if (Date.now() - lastBeat >= 600000) void beat() }
     const ev = ["pointerdown", "scroll", "keydown", "touchmove"]
     ev.forEach((e) => window.addEventListener(e, touch, { passive: true }))
-    const beat = async () => {
-      if (document.visibilityState !== "visible" || Date.now() - lastTouch.current > 150000) return
-      const r = await run<{ qualified: boolean }>("presence", { tab: tab.current, clicks: takeClicks() }, { quiet: true })
-      if (r.ok && r.qualified && !was.current) { was.current = true; void replayViews(run as never) }
-    }
+    resumeViews(run as never)
     void beat()
-    const t = setInterval(beat, 120000)
-    return () => { clearInterval(t); ev.forEach((e) => window.removeEventListener(e, touch)) }
+    return () => { ev.forEach((e) => window.removeEventListener(e, touch)) }
   }, [uid, run])
+}
+
+function useTz() {
+  const { uid, run } = useApp()
+  useEffect(() => { const tz = deviceTz(); if (uid && tz) { try { if (sessionStorage.getItem("tzSent") === tz) return; sessionStorage.setItem("tzSent", tz) } catch { /* ignore */ } void run("seenTz", { tz }, { quiet: true } as any) } }, [uid]) // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 export function Shell() {
   usePresence()
+  useTz()
+  const [find, setFind] = useState(false)
   const loc = useLocation()
   const first = useRef(true)
   useEffect(() => {
@@ -223,7 +252,8 @@ export function Shell() {
   const { uid, profile } = useApp()
   const [me, setMe] = useState(false)
   const badges = useBadges() as Record<string, number>
-  const { data: notes } = useLive<any[]>(uid ? `notifications/${uid}/items` : null, { filter: { read: false }, limit: 20 })
+  const { data: allNotes } = useLive<any[]>(uid ? `notifications/${uid}/items` : null, { sort: { at: -1 }, limit: 200 })
+  const notes = (allNotes ?? []).filter((n) => !n.read)
   return (
     <div className="min-h-svh md:pl-52">
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-52 flex-col gap-1 border-r bg-background p-4 md:flex">
@@ -234,14 +264,17 @@ export function Shell() {
         <div className="font-heading text-xl font-bold md:hidden">So<span className="text-primary">Earn</span></div>
         <div className="flex items-center gap-1">
           <StreakChip />
+          <Button variant="ghost" size="icon" aria-label="Search users" onClick={() => setFind(true)}><Search /></Button>
           <Button variant="ghost" size="icon" aria-label="Rewards" asChild><Link to="/rewards"><Trophy /></Link></Button>
-          <Button variant="ghost" size="icon" aria-label="Notifications" asChild className="relative"><Link to="/notifications"><Bell />{!!notes?.length && <span className="absolute right-1.5 top-1.5 size-2.5 rounded-full bg-primary" />}</Link></Button>
+          <Button variant="ghost" size="icon" aria-label="Notifications" asChild className="relative"><Link to="/notifications"><Bell />{!!notes?.length && <span className="absolute -right-0.5 -top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary px-1 text-[11px] font-bold leading-none text-primary-foreground">{notes.length > 99 ? "99+" : notes.length}</span>}</Link></Button>
           {uid && <Link to={`/u/${uid}`} aria-label="My profile"><UserRound className="mx-1 size-5 text-muted-foreground" /></Link>}
           <button aria-label="Settings" onClick={() => setMe(true)}><Avatar name={profile?.username ?? "?"} color={profile?.avatar} size={32} /></button>
         </div>
       </header>
       <ScrollMemory />
       <main className="pb-24 md:pb-8"><Suspense fallback={<Skeleton />}><Outlet /></Suspense></main>
+      <TxReceipt />
+      <UserSearch open={find} onOpenChange={setFind} />
       <SwapWin />
       <nav className="fixed inset-x-0 bottom-0 z-40 flex h-[72px] items-center justify-around border-t bg-background pb-[env(safe-area-inset-bottom)] md:hidden" aria-label="Main">
         {TABS.map(({ to, label, Icon }) => <NavLink key={to} to={to} end={to === "/"} className={({ isActive }) => cn("flex w-14 flex-col items-center gap-1 py-2 text-[11px] font-semibold", isActive ? "text-primary" : "text-muted-foreground")}><span className="relative"><Icon className="size-6" />{!!badges[to.slice(1)] && <span className="absolute -right-2.5 -top-1.5 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] font-bold leading-4 text-primary-foreground">{badges[to.slice(1)] > 9 ? "9+" : badges[to.slice(1)]}</span>}</span>{label}</NavLink>)}

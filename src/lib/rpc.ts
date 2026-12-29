@@ -10,13 +10,15 @@ export async function rpc<T = any>(method: string, params: unknown[]): Promise<T
       const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })
       const j = await r.json()
       if (j?.error) { last = String(j.error.message ?? last).slice(0, 160); continue }
+      // Public nodes forget older transactions and answer null; the SoEarn server has the full history, so ask it before giving up.
+      if (j.result === null && method === "getTransaction") continue
       return j.result as T
     } catch { /* try the next endpoint */ }
   }
   // Browsers inside some hosts cannot reach public RPCs: ask the SoEarn server, which looks it up for us.
   try {
     const r = await earn<{ result: T; error?: string }>("rpc", { method, params })
-    if (r.ok) { if (r.error) throw new Error(r.error); return r.result as T }
+    if (r.ok) { if (r.error) throw new Error(r.error); return (r.result ?? null) as T }
     last = r.error ?? last
   } catch (e: any) { if (e?.message) last = String(e.message) }
   throw new Error(last)

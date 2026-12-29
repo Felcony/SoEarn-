@@ -30,9 +30,11 @@ const Profile = lazy(() => import("@/pages/profile").then((m) => ({ default: m.P
 const Rewards = lazy(() => import("@/pages/rewards").then((m) => ({ default: m.Rewards })))
 const Support = lazy(() => import("@/pages/support").then((m) => ({ default: m.Support })))
 const Guide = lazy(() => import("@/pages/guide").then((m) => ({ default: m.Guide })))
+const Inbox = lazy(() => import("@/pages/messages").then((m) => ({ default: m.Inbox })))
+const Thread = lazy(() => import("@/pages/messages").then((m) => ({ default: m.Thread })))
 const Notifications = lazy(() => import("@/pages/notifications").then((m) => ({ default: m.Notifications })))
 const Surveys = lazy(() => import("@/pages/surveys").then((m) => ({ default: m.Surveys })))
-const Battles = lazy(() => import("@/pages/battles").then((m) => ({ default: m.Battles })))
+const Duels = lazy(() => import("@/pages/duels").then((m) => ({ default: m.Duels })))
 const Gigs = lazy(() => import("@/pages/gigs").then((m) => ({ default: m.Gigs })))
 const Rooms = lazy(() => import("@/pages/rooms").then((m) => ({ default: m.Rooms })))
 const Analytics = lazy(() => import("@/pages/analytics").then((m) => ({ default: m.Analytics })))
@@ -85,10 +87,13 @@ function Gate() {
         <Route path="/creators" element={<Creators />} />
         <Route path="/guide" element={<Guide />} />
         <Route path="/support" element={<Support />} />
+        <Route path="/messages" element={<Inbox />} />
+        <Route path="/messages/:id" element={<Thread />} />
         <Route path="/notifications" element={<Notifications />} />
         <Route path="/leaderboard" element={<Navigate to="/rewards" replace />} />
         <Route path="/surveys" element={<Surveys />} />
-        <Route path="/battles" element={<Battles />} />
+        <Route path="/battles" element={<Navigate to="/duels" replace />} />
+        <Route path="/duels" element={<Duels />} />
         <Route path="/gigs" element={<Gigs />} />
         <Route path="/rooms" element={<Rooms />} />
         <Route path="/analytics" element={<Analytics />} />

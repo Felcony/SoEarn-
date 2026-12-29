@@ -13,7 +13,7 @@ export function Guide() {
       <div className="flex flex-col gap-6 px-4">
         <S t="Ways to earn">
           <p><b className="text-foreground">Tasks.</b> Other users fund small jobs. Join one, do it, send your proof, and get paid when the creator approves.</p>
-          <p><b className="text-foreground">Posts and comments.</b> Post original content. You earn when real, active people view it. Comments earn when they are genuine replies of a full sentence. Links, promotion and repeated text never earn.</p>
+          <p><b className="text-foreground">Posts and comments.</b> Post original content and join the conversation. Posting and genuine comments earn XP. Links, promotion and repeated text are not allowed.</p>
           <p><b className="text-foreground">Surveys, battles and gigs.</b> Answer paid surveys, enter creator battles, or sell a small digital service.</p>
           <p><b className="text-foreground">Tips.</b> Anyone can tip you directly from your posts.</p>
         </S>
