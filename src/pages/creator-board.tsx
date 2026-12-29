@@ -60,7 +60,8 @@ export function CreatorBoard() {
   useEffect(() => { if (uid && stale) void run("creatorBoardRefresh", {}, { quiet: true }) }, [uid, stale]) // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => parse(cur).filter((r) => r.u !== HIDDEN), [cur])
   const eligible = rows
-  const prizeOf = (r: any) => { const k = eligible.findIndex((w) => w.u === r.u); return k < 0 || k >= 10 || r.s < min ? 0 : (SPLIT[k] * pool) / 100 }
+  const prizeRank = eligible.filter((w) => w.u !== HIDDEN)
+  const prizeOf = (r: any) => { const k = prizeRank.findIndex((w) => w.u === r.u); return k < 0 || k >= 10 || r.s < min ? 0 : (SPLIT[k] * pool) / 100 }
   const top = eligible.slice(0, 20)
   const mine = rows.findIndex((r) => r.u === uid)
   const endsIn = Math.max(0, Math.ceil((monthStart(m + 1) - now) / 86400))
@@ -84,14 +85,14 @@ export function CreatorBoard() {
   }
   const ways: { icon: string; title: string; hint: string; cta: string; go: () => void }[] = [
     { icon: "📝", title: "Post original content", hint: "Share something new and real. No copies or spam.", cta: "Write a post", go: () => { setWOpen(false); nav("/") } },
-    { icon: "🔗", title: "Invite friends", hint: "Bring real friends who join and get started.", cta: "Share invite link", go: () => { void share(`${location.origin}/?ref=${uid}`, "Join me on SoEarn and earn USDC", "Invite link copied") } },
+    { icon: "🔗", title: "Invite friends", hint: "Bring real friends who join and get started.", cta: "Invite friends", go: () => { setWOpen(false); nav("/rewards?tab=refer") } },
     { icon: "👑", title: "Hold EMOS IOU", hint: "Get EMOS IOU and keep it in your account.", cta: "Get EMOS IOU", go: () => { setWOpen(false); nav("/emos") } },
   ]
   const money = (n: number) => `$${n.toFixed(2)}`
   const bars = mine >= 0 ? [
     ["Posts", rows[mine].pp, Math.max(1, ...rows.map((r) => r.pp)), `${rows[mine].p} posts`],
     ["Invites", rows[mine].ip, Math.max(1, ...rows.map((r) => r.ip)), `${rows[mine].i} qualified`],
-    ["EMOS IOU held", rows[mine].hp, Math.max(1, ...rows.map((r) => r.hp)), `${(rows[mine].h ?? 0).toLocaleString()} EMOS`],
+    ["EMOS IOU", rows[mine].hp, Math.max(1, ...rows.map((r) => r.hp)), `${(rows[mine].hg ?? rows[mine].h ?? 0).toLocaleString()} EMOS this month`],
   ] as [string, number, number, string][] : []
   return (
     <div className="flex flex-col gap-3">

@@ -39,7 +39,7 @@ const CREATOR_VIEW_TIERS: [number, number][] = [[50000, 30_000_000], [20000, 15_
 export const DEFAULTS = {
   viewRate: 2000, commentRate: 1000, dailyViewCap: 100, dailyCommentCap: 10, minViewerAge: 60,
   holdSecs: 600, taskFeeBps: 1000, minReward: 100000, maxSlots: 1000,
-  missionReward: 0, missionPool: 1 * USD, missionMin: 1000, refReward: 50000, cbPool: 40 * USD, cbMin: 20, cbWindow: 14, cbPostPts: 5, cbFollowPts: 1, cbInvitePts: 50, cbEmosPer: 10, cbEmosCap: 1000000000, cbPostDay: 5, tipFeeBps: 0, swapFeeBps: 50, minWithdraw: 5 * USD, minWithdrawVerified: 1 * USD, dailyWithdraw: 100 * USD, faucet: true, faucetAmount: 5 * USD, checkinBase: 0, welcomeBonus: 0, welcomeBonusPool: 500 * USD, welcomeBonusDays: 7, welcomeBonusTasks: 3, signups: true, deposits: false, minDeposit: 1 * USD, treasury: "", creatorOn: true, creatorBudget: 20 * USD, creatorDaily: 20,
+  missionReward: 0, missionPool: 1 * USD, missionMin: 1000, refReward: 50000, cbPool: 40 * USD, cbMin: 20, cbWindow: 14, squadBase: 100000, squadStep: 50000, squadMax: 250000, squadBudget: 50 * USD, squadMinPts: 1, cbPostPts: 5, cbFollowPts: 1, cbInvitePts: 50, cbEmosPer: 10, cbEmosCap: 1000000000, cbPostDay: 5, tipFeeBps: 0, swapFeeBps: 50, minWithdraw: 5 * USD, minWithdrawVerified: 1 * USD, dailyWithdraw: 100 * USD, faucet: true, faucetAmount: 5 * USD, checkinBase: 0, welcomeBonus: 0, welcomeBonusPool: 500 * USD, welcomeBonusDays: 7, welcomeBonusTasks: 3, signups: true, deposits: false, minDeposit: 1 * USD, treasury: "", creatorOn: true, creatorBudget: 20 * USD, creatorDaily: 20,
   swapBoxOn: true, swapBoxCap: 3000 * 1_000_000,
   ocOn: true, ocAuto: true, ocPool: 5 * USD, ocFollowers: 25, ocViews: 100, ocPosts: 3, ocMin: 20, ocCapPct: 40,
 }
@@ -943,6 +943,25 @@ async function releaseStale(s: Session, tid: string, t: any, skip = ""): Promise
 const CB_SPLIT = [25, 18, 14, 11, 9, 7, 6, 4, 3, 3]
 const monthOf = (t: number) => { const d = new Date(t * 1000); return d.getUTCFullYear() * 12 + d.getUTCMonth() }
 const monthStart = (m: number) => Date.UTC(Math.floor(m / 12), m % 12, 1) / 1000
+// ---- Squads: 3-5 friends unlock a weekly USDC bonus when every member was active that week.
+const SQ_MIN = 3, SQ_MAX = 5
+const wkStart = (w: number) => (w * 7 - 3) * 86400
+type SqMember = { u: string; n: string; at: number }
+const sqMembers = (d: any): SqMember[] => { try { const a = JSON.parse(d?.members ?? "[]"); return Array.isArray(a) ? a : [] } catch { return [] } }
+async function sqView(s: Session, sq: any, uid: string, cfg: Cfg) {
+  const cw = weekOf(s.now), lw = cw - 1, min = cfg.squadMinPts ?? 1
+  const mem = sqMembers(sq)
+  const boards = await Promise.all(mem.map((m) => s.read(`mboard/${m.u}`)))
+  const act = (b: any, w: number) => ((b?.week === w ? b.pts : b?.pWeek === w ? b.pPts : 0) ?? 0) >= min
+  const members = mem.map((m, i) => ({ u: m.u, n: m.n, now: act(boards[i], cw), last: act(boards[i], lw), ql: m.at < wkStart(lw + 1) }))
+  const q = members.filter((m) => m.ql)
+  const unlocked = q.length >= SQ_MIN && q.every((m) => m.last)
+  const streak = sq.lastWeek === lw ? sq.streak : sq.lastWeek === lw - 1 ? sq.streak + 1 : 1
+  const per = Math.min(cfg.squadMax ?? 250000, (cfg.squadBase ?? 100000) + (cfg.squadStep ?? 50000) * (streak - 1))
+  const claimed = !!(await s.read(`squadClaim/${uid}/w/${lw}`))
+  const mine = members.find((m) => m.u === uid)
+  return { id: String(sq._key ?? sq.id), name: sq.name, owner: sq.owner, members, streak: sq.lastWeek === lw ? sq.streak : sq.lastWeek === cw - 0 ? sq.streak : (sq.lastWeek === lw - 1 ? sq.streak : 0), nextStreak: streak, per, unlocked, claimed, canClaim: unlocked && !claimed && !!mine?.ql, min: SQ_MIN, max: SQ_MAX, week: cw }
+}
 /** A follower counts when they have posted something real: 10+ letters, not hidden or deleted, at least 48 hours old. */
 async function cbRealFollower(s: Session, fid: string, monthFirst: Map<string, number>): Promise<boolean> {
   const cutoff = s.now - 48 * 3600
@@ -959,6 +978,10 @@ async function cbRealFollower(s: Session, fid: string, monthFirst: Map<string, n
 async function cbCompute(s: Session, m: number, final: boolean, cfg: Cfg) {
   const from = monthStart(m), to = monthStart(m + 1)
   const PP = cfg.cbPostPts ?? 5, FP = cfg.cbFollowPts ?? 1, IP = cfg.cbInvitePts ?? 50, EPER = Math.max(1, cfg.cbEmosPer ?? 10), ECAP = cfg.cbEmosCap ?? 1e9, PDAY = Math.max(1, cfg.cbPostDay ?? 5)
+  // EMOS points reset every month: only EMOS gained since the month began counts (baseline = holdings when the previous month closed).
+  const baseDoc = await s.read(`emosBase/${m}`)
+  let base: Record<string, number> = {}
+  try { base = JSON.parse(baseDoc?.data ?? "{}") } catch { base = {} }
   const posts = await s.list("posts", { filter: { createdAt: { $gte: from } }, limit: 4000 })
   const by = new Map<string, { n: string; first: number; days: Map<number, number>; seen: Set<string> }>()
   for (const p of posts) {
@@ -977,7 +1000,7 @@ async function cbCompute(s: Session, m: number, final: boolean, cfg: Cfg) {
   for (const [u, v] of by.entries()) firstPost.set(u, v.first)
   const counted = (v: { days: Map<number, number> }) => [...v.days.values()].reduce((x, c) => x + Math.min(PDAY, c), 0)
   const cands = [...by.entries()].map(([u, v]) => ({ u, n: v.n, p: counted(v) })).sort((a, b) => b.p - a.p).slice(0, 60)
-  const rows: { u: string; n: string; p: number; f: number; i: number; h: number; pp: number; fp: number; ip: number; hp: number; v: number; s: number; a?: string }[] = []
+  const rows: { u: string; n: string; p: number; f: number; i: number; h: number; hg: number; pp: number; fp: number; ip: number; hp: number; v: number; s: number; a?: string }[] = []
   for (let k = 0; k < cands.length; k += 10) {
     const part = await Promise.all(cands.slice(k, k + 10).map(async (c) => {
       const [rf, eb, us] = await Promise.all([
@@ -1000,8 +1023,8 @@ async function cbCompute(s: Session, m: number, final: boolean, cfg: Cfg) {
         if (ok) i++
       }
       const h = Math.round(eb?.total ?? 0)
-      const pp = c.p * PP, fp = 0, ip = i * IP, hp = Math.min(ECAP, Math.floor(h / EPER))
-      return { u: c.u, n: c.n, p: c.p, f, i, h, pp, fp, ip, hp, v: activeVer(us, s.now) ? 1 : 0, s: pp + fp + ip + hp, a: String(us?.avatar ?? "") }
+      const pp = c.p * PP, fp = 0, ip = i * IP, hg = Math.max(0, h - (base[c.u] ?? 0)), hp = Math.min(ECAP, Math.floor(hg / EPER))
+      return { u: c.u, n: c.n, p: c.p, f, i, h, hg, pp, fp, ip, hp, v: activeVer(us, s.now) ? 1 : 0, s: pp + fp + ip + hp, a: String(us?.avatar ?? "") }
     }))
     rows.push(...part)
   }
@@ -2198,10 +2221,86 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       autoPost(s, uid, me, `🏆 @${me.username} placed #${rank + 1} on the weekly SoEarn mission board and won ${(amount / 1e6).toFixed(2)} $USDC.\n\nFinish daily missions, open chests, climb the board. New week, new prizes.`)
       return { rank: rank + 1, amount, message: `Prize added: ${(amount / 1e6).toFixed(2)} USDC. Collect it in Earn.` }
     }
+    case "squadStatus": {
+      const own = await s.read(`squadOf/${uid}`)
+      const jid = String(d?.join ?? "")
+      const id = own?.sid || jid
+      if (!id) return { squad: null }
+      const sq = await s.read(`squads/${id}`)
+      if (!sq) return { squad: null }
+      sq._key = id
+      const v = await sqView(s, sq, uid, cfg)
+      return { squad: v, member: !!own?.sid, full: sqMembers(sq).length >= SQ_MAX }
+    }
+    case "squadCreate": {
+      if (await s.read(`squadOf/${uid}`)) fail("You are already in a squad. Leave it first.")
+      const name = String(d?.name ?? "").replace(/\s+/g, " ").trim()
+      if (name.length < 2 || name.length > 24) fail("Give your squad a name of 2 to 24 characters.")
+      const id = `sq${s.rid.slice(-10)}`
+      s.put(`squads/${id}`, { name, owner: uid, members: JSON.stringify([{ u: uid, n: me.username, at: now }]), streak: 0, lastWeek: 0, at: now })
+      s.put(`squadOf/${uid}`, { sid: id })
+      return { id }
+    }
+    case "squadJoin": {
+      const id = String(d?.id ?? "")
+      if (await s.read(`squadOf/${uid}`)) fail("You are already in a squad. Leave it first.")
+      const sq = await s.read(`squads/${id}`)
+      if (!sq) fail("That squad no longer exists.")
+      const mem = sqMembers(sq)
+      if (mem.length >= SQ_MAX) fail("This squad is full.")
+      mem.push({ u: uid, n: me.username, at: now })
+      s.put(`squads/${id}`, { ...sq, members: JSON.stringify(mem) })
+      s.put(`squadOf/${uid}`, { sid: id })
+      return { id }
+    }
+    case "squadLeave": {
+      const own = await s.read(`squadOf/${uid}`)
+      if (!own?.sid) fail("You are not in a squad.")
+      const sq = await s.read(`squads/${own.sid}`)
+      s.put(`squadOf/${uid}`, null)
+      if (sq) {
+        const mem = sqMembers(sq).filter((m) => m.u !== uid)
+        if (!mem.length) s.put(`squads/${own.sid}`, null)
+        else s.put(`squads/${own.sid}`, { ...sq, owner: sq.owner === uid ? mem[0].u : sq.owner, members: JSON.stringify(mem) })
+      }
+      return {}
+    }
+    case "squadClaim": {
+      const own = await s.read(`squadOf/${uid}`)
+      if (!own?.sid) fail("You are not in a squad.")
+      const sq = await s.read(`squads/${own.sid}`)
+      if (!sq) fail("That squad no longer exists.")
+      sq._key = own.sid
+      const v = await sqView(s, sq, uid, cfg)
+      const lw = v.week - 1
+      if (!v.unlocked) fail("Your squad did not unlock last week's bonus. Every member must be active.")
+      if (v.claimed) fail("You already claimed last week's squad bonus.")
+      if (!v.canClaim) fail("You joined this squad after last week ended. You can claim from next week.")
+      const wk = await s.read(`squadWeek/${lw}`)
+      const spent = wk?.spent ?? 0
+      if (spent + v.per > (cfg.squadBudget ?? 50 * USD)) fail("This week's squad bonus budget has run out.")
+      const pool = await s.read("config/pool")
+      if (!pool || pool.balance < v.per + 5_000_000) fail("The prize pool is being topped up. Try again later.")
+      s.put(`squadClaim/${uid}/w/${lw}`, { amount: v.per, at: now })
+      s.put(`squadWeek/${lw}`, { spent: spent + v.per })
+      if (sq.lastWeek !== lw) s.put(`squads/${own.sid}`, { ...sq, streak: v.nextStreak, lastWeek: lw })
+      s.put(`accruals/${uid}/list/squad_${lw}`, { kind: "squad", amount: v.per, ref: `squad${lw}`, at: now, claimed: false })
+      s.note(uid, "reward", `Your squad was active all week: ${(v.per / 1e6).toFixed(2)} USDC added to Earn`, "earn")
+      return { amount: v.per, message: `Squad bonus added: ${(v.per / 1e6).toFixed(2)} USDC. Collect it in Earn.` }
+    }
     case "creatorBoardRefresh": {
       const m = monthOf(now)
       const [cur, prev] = await Promise.all([s.read(`cboard/${m}`), s.read(`cboard/${m - 1}`)])
-      if (!prev?.final) await cbCompute(s, m - 1, true, cfg)
+      if (!prev?.final) {
+        await cbCompute(s, m - 1, true, cfg)
+        // New month: remember what everyone holds now, so this month's EMOS points start from zero.
+        if (!(await s.read(`emosBase/${m}`))) {
+          const all = await s.list("emosBoard", { limit: 5000 })
+          const snap: Record<string, number> = {}
+          for (const r of all) if ((r.total ?? 0) > 0) snap[String(r._key)] = Math.round(r.total)
+          s.put(`emosBase/${m}`, { m, at: now, data: JSON.stringify(snap) })
+        }
+      }
       let old = false
       try { const r0 = JSON.parse(cur?.rows ?? "[]")[0]; old = !!r0 && (r0.pp === undefined || r0.a === undefined) } catch { old = true }
       if (!cur || old || now - cur.at > 3600) await cbCompute(s, m, false, cfg)

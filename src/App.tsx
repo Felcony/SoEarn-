@@ -27,6 +27,7 @@ const EmosPaper = lazy(() => import("@/pages/emos").then((m) => ({ default: m.Em
 const Faucet = lazy(() => import("@/pages/faucet").then((m) => ({ default: m.Faucet })))
 const Admin = lazy(() => import("@/pages/admin").then((m) => ({ default: m.Admin })))
 const Profile = lazy(() => import("@/pages/profile").then((m) => ({ default: m.Profile })))
+const Squad = lazy(() => import("@/pages/squad").then((m) => ({ default: m.Squad })))
 const Rewards = lazy(() => import("@/pages/rewards").then((m) => ({ default: m.Rewards })))
 const Support = lazy(() => import("@/pages/support").then((m) => ({ default: m.Support })))
 const Guide = lazy(() => import("@/pages/guide").then((m) => ({ default: m.Guide })))
@@ -84,6 +85,7 @@ function Gate() {
         <Route path="/emos" element={<Emos />} />
         <Route path="/emos/paper" element={<EmosPaper />} />
         <Route path="/rewards" element={<Rewards />} />
+        <Route path="/squad" element={<Squad />} />
         <Route path="/creators" element={<Creators />} />
         <Route path="/guide" element={<Guide />} />
         <Route path="/support" element={<Support />} />

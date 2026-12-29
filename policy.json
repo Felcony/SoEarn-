@@ -1511,6 +1511,79 @@
       "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
     }
   },
+  "emosBase/$month": {
+    "description": "EMOS IOU holdings when the month began, so EMOS points on the Creators board reset monthly. Function only.",
+    "tier": "durable",
+    "fields": {
+      "m": "UInt",
+      "at": "UInt",
+      "data": "String"
+    },
+    "rules": {
+      "read": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "squads/$squadId": {
+    "description": "A squad of 3 to 5 friends. Signed-in users can read; only the function writes.",
+    "tier": "durable",
+    "fields": {
+      "name": "String",
+      "owner": "String",
+      "members": "String",
+      "streak": "UInt",
+      "lastWeek": "UInt",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "squadOf/$userId": {
+    "description": "Which squad this user is in. Owner read.",
+    "tier": "durable",
+    "fields": {
+      "sid": "String"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "squadClaim/$userId/w/$week": {
+    "description": "Squad bonus already paid to this user for a week. Function only.",
+    "tier": "durable",
+    "fields": {
+      "amount": "UInt",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "squadWeek/$week": {
+    "description": "Total squad bonus paid in a week, against the weekly budget. Function only.",
+    "tier": "durable",
+    "fields": {
+      "spent": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
   "qualFollower/$userId": {
     "description": "Whether this user has an original, unique post at least 48 hours old (counts as a real follower). Function only.",
     "tier": "durable",
@@ -2313,6 +2386,11 @@
       "cbPool": "UInt?",
       "cbMin": "UInt?",
       "cbWindow": "UInt?",
+      "squadBase": "UInt?",
+      "squadStep": "UInt?",
+      "squadMax": "UInt?",
+      "squadBudget": "UInt?",
+      "squadMinPts": "UInt?",
       "cbPostPts": "UInt?",
       "cbFollowPts": "UInt?",
       "cbInvitePts": "UInt?",

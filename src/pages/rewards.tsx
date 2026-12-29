@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Link, useNavigate } from "react-router"
+import { Link, useNavigate, useSearchParams } from "react-router"
 import { ArrowLeft, Trophy, Gift, Copy, Share2, Award, Medal } from "lucide-react"
 import { toast } from "sonner"
 import { Avatar, Tick, UsdcLogo } from "@/components/bits"
@@ -49,6 +49,7 @@ function Refer() {
     <div className="flex flex-col gap-5 px-4 pt-4">
       <div className="flex size-16 items-center justify-center rounded-full bg-foreground text-background"><Gift className="size-8" /></div>
       <div><h2 className="font-heading text-2xl font-bold">Invite friends to SoEarn</h2><p className="mt-1 text-sm text-muted-foreground">You earn {(reward / 1e6).toFixed(3)} USDC when a friend gets their first task approved.</p></div>
+      <Link to="/squad" className="flex items-center gap-3 rounded-2xl border border-emerald-400/30 bg-emerald-400/5 p-4"><span className="text-2xl">👥</span><div className="min-w-0 flex-1"><div className="font-semibold">Squads</div><div className="text-xs text-muted-foreground">Team up with 2 to 4 friends. When everyone is active in a week, everyone earns a USDC bonus.</div></div><span className="text-sm font-semibold text-emerald-300">Open</span></Link>
       <div className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Your invite link</div>
       <div className="flex flex-col gap-3 rounded-3xl border bg-card p-4">
         <div className="break-all text-center text-sm font-semibold">{link}</div>
@@ -69,7 +70,9 @@ function Refer() {
 
 export function Rewards() {
   const nav = useNavigate()
-  const [tab, setTab] = useState<"board" | "refer">("board")
+  const [sp] = useSearchParams()
+  const [tab, setTab] = useState<"board" | "refer">(sp.get("tab") === "refer" ? "refer" : "board")
+  useEffect(() => { if (sp.get("tab") === "refer") { setTab("refer"); window.scrollTo({ top: 0 }) } }, [sp])
   return (
     <div className="mx-auto w-full max-w-2xl pb-8">
       <div className="flex items-center gap-4 px-4 pb-3 pt-4"><button aria-label="Back" onClick={() => nav(-1)}><ArrowLeft className="size-6" /></button><h1 className="font-heading text-xl font-bold">Rewards</h1></div>

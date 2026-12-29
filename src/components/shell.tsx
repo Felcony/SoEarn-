@@ -254,6 +254,8 @@ export function Shell() {
   const badges = useBadges() as Record<string, number>
   const { data: allNotes } = useLive<any[]>(uid ? `notifications/${uid}/items` : null, { sort: { at: -1 }, limit: 200 })
   const notes = (allNotes ?? []).filter((n) => !n.read)
+  const { data: dms } = useLive<any[]>(uid ? `dmInbox/${uid}/list` : null, { limit: 50 })
+  const dmUnread = (dms ?? []).reduce((a, r) => a + (r.unread ?? 0), 0)
   return (
     <div className="min-h-svh md:pl-52">
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-52 flex-col gap-1 border-r bg-background p-4 md:flex">
@@ -266,8 +268,9 @@ export function Shell() {
           <StreakChip />
           <Button variant="ghost" size="icon" aria-label="Search users" onClick={() => setFind(true)}><Search /></Button>
           <Button variant="ghost" size="icon" aria-label="Rewards" asChild><Link to="/rewards"><Trophy /></Link></Button>
+          {uid && <Button variant="ghost" size="icon" aria-label="Messages" asChild className="relative"><Link to="/messages"><MessageSquare />{dmUnread > 0 && <span className="absolute -right-0.5 -top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary px-1 text-[11px] font-bold leading-none text-primary-foreground">{dmUnread > 99 ? "99+" : dmUnread}</span>}</Link></Button>}
           <Button variant="ghost" size="icon" aria-label="Notifications" asChild className="relative"><Link to="/notifications"><Bell />{!!notes?.length && <span className="absolute -right-0.5 -top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary px-1 text-[11px] font-bold leading-none text-primary-foreground">{notes.length > 99 ? "99+" : notes.length}</span>}</Link></Button>
-          {uid && <Link to={`/u/${uid}`} aria-label="My profile"><UserRound className="mx-1 size-5 text-muted-foreground" /></Link>}
+          {uid && <Link to={`/u/${uid}`} aria-label="My profile"><UserRound className="mx-0.5 size-5 text-muted-foreground" /></Link>}
           <button aria-label="Settings" onClick={() => setMe(true)}><Avatar name={profile?.username ?? "?"} color={profile?.avatar} size={32} /></button>
         </div>
       </header>
