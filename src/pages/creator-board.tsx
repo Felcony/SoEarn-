@@ -55,7 +55,7 @@ export function CreatorBoard() {
   const { data: prev } = useLive<any>(`cboard/${m - 1}`)
   const { data: claimed } = useLive<any>(uid ? `cPrize/${uid}/m/${m - 1}` : null)
   const { data: meDoc } = useLive<any>(uid ? `users/${uid}` : null)
-  const oldFmt = (() => { try { const r0 = JSON.parse(cur?.rows ?? "[]")[0]; return !!r0 && r0.pp === undefined } catch { return false } })()
+  const oldFmt = (() => { try { const r0 = JSON.parse(cur?.rows ?? "[]")[0]; return !!r0 && (r0.pp === undefined || r0.a === undefined) } catch { return false } })()
   const stale = !loading && (!cur || oldFmt || now - cur.at > 3600 || (prev !== undefined && !prev?.final))
   useEffect(() => { if (uid && stale) void run("creatorBoardRefresh", {}, { quiet: true }) }, [uid, stale]) // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => parse(cur).filter((r) => r.u !== HIDDEN), [cur])
@@ -69,7 +69,7 @@ export function CreatorBoard() {
   const until = monthStart(m) + days * 86400
   const open = !!prev?.final && now <= until
   const verified = !!(meDoc?.verified && meDoc?.badge && (!meDoc?.badgeUntil || meDoc.badgeUntil > now))
-  const board = top.map((r) => ({ _key: r.u, username: r.n, pts: r.s, prize: prizeOf(r) }))
+  const board = top.map((r) => ({ _key: r.u, username: r.n, avatar: r.a ?? "", pts: r.s, prize: prizeOf(r) }))
   const myIdx = eligible.findIndex((r) => r.u === uid)
   const mineRow = myIdx >= 0 ? eligible[myIdx] : null
   const pts = (n: number) => `${(Math.ceil(n * 10) / 10).toFixed(1)} points`

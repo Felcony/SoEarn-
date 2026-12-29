@@ -977,7 +977,7 @@ async function cbCompute(s: Session, m: number, final: boolean, cfg: Cfg) {
   for (const [u, v] of by.entries()) firstPost.set(u, v.first)
   const counted = (v: { days: Map<number, number> }) => [...v.days.values()].reduce((x, c) => x + Math.min(PDAY, c), 0)
   const cands = [...by.entries()].map(([u, v]) => ({ u, n: v.n, p: counted(v) })).sort((a, b) => b.p - a.p).slice(0, 60)
-  const rows: { u: string; n: string; p: number; f: number; i: number; h: number; pp: number; fp: number; ip: number; hp: number; v: number; s: number }[] = []
+  const rows: { u: string; n: string; p: number; f: number; i: number; h: number; pp: number; fp: number; ip: number; hp: number; v: number; s: number; a?: string }[] = []
   for (let k = 0; k < cands.length; k += 10) {
     const part = await Promise.all(cands.slice(k, k + 10).map(async (c) => {
       const [rf, eb, us] = await Promise.all([
@@ -1001,13 +1001,13 @@ async function cbCompute(s: Session, m: number, final: boolean, cfg: Cfg) {
       }
       const h = Math.round(eb?.total ?? 0)
       const pp = c.p * PP, fp = 0, ip = i * IP, hp = Math.min(ECAP, Math.floor(h / EPER))
-      return { u: c.u, n: c.n, p: c.p, f, i, h, pp, fp, ip, hp, v: activeVer(us, s.now) ? 1 : 0, s: pp + fp + ip + hp }
+      return { u: c.u, n: c.n, p: c.p, f, i, h, pp, fp, ip, hp, v: activeVer(us, s.now) ? 1 : 0, s: pp + fp + ip + hp, a: String(us?.avatar ?? "") }
     }))
     rows.push(...part)
   }
   rows.sort((a, b) => b.s - a.s)
   const cur = await s.read(`cboard/${m}`)
-  s.put(`cboard/${m}`, { m, at: s.now, final, pool: cfg.cbPool ?? 40 * USD, min: cfg.cbMin ?? 20, rows: JSON.stringify(rows.slice(0, 25)), version: (cur?.version ?? 0) + 1 })
+  s.put(`cboard/${m}`, { m, at: s.now, final, pool: cfg.cbPool ?? 40 * USD, min: cfg.cbMin ?? 20, rows: JSON.stringify(rows.slice(0, 25).map((r, k) => (k < 20 ? r : { ...r, a: undefined }))), version: (cur?.version ?? 0) + 1 })
 }
 async function qualifyReferral(s: Session, workerId: string, why = "completed their first task") {
   const w = await s.read(`users/${workerId}`)
@@ -2203,7 +2203,7 @@ async function run(type: string, d: Record<string, any>, s: Session, me: any, is
       const [cur, prev] = await Promise.all([s.read(`cboard/${m}`), s.read(`cboard/${m - 1}`)])
       if (!prev?.final) await cbCompute(s, m - 1, true, cfg)
       let old = false
-      try { const r0 = JSON.parse(cur?.rows ?? "[]")[0]; old = !!r0 && r0.pp === undefined } catch { old = true }
+      try { const r0 = JSON.parse(cur?.rows ?? "[]")[0]; old = !!r0 && (r0.pp === undefined || r0.a === undefined) } catch { old = true }
       if (!cur || old || now - cur.at > 3600) await cbCompute(s, m, false, cfg)
       return {}
     }
