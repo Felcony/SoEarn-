@@ -1,5 +1,5 @@
 import { Link } from "react-router"
-import { Copy } from "lucide-react"
+import { Copy, Users, ChevronRight } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Avatar, Card, RankBadge, Tick } from "@/components/bits"
@@ -63,6 +63,25 @@ function ChestOpening({ chest, stage, skr, onClose }: { chest: Chest; stage: "sh
         </div>
       )}
     </div>
+  )
+}
+
+function SquadCard() {
+  const { uid } = useApp()
+  const { data: own } = useLive<any>(uid ? `squadOf/${uid}` : null)
+  const sid = own?.sid as string | undefined
+  const { data: sq } = useLive<any>(sid ? `squads/${sid}` : null)
+  let n = 0
+  try { n = JSON.parse(sq?.members ?? "[]").length } catch { n = 0 }
+  return (
+    <Link to="/squad" className="flex items-center gap-3 rounded-2xl border p-3 active:scale-[.99]">
+      <div className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-secondary">{sq?.pic ? <img src={sq.pic} alt="" className="size-full object-cover" /> : <Users className="size-5" />}</div>
+      <div className="min-w-0 flex-1">
+        <div className="font-semibold">{sid && sq ? sq.name : "Squads"}</div>
+        <div className="text-xs text-muted-foreground">{sid && sq ? (n < 5 ? `${n} of 5 members · fill the squad to start your weekly goals` : "Finish your weekly goals together for a USDC bonus") : "Team up with 4 friends and win a weekly USDC bonus"}</div>
+      </div>
+      <ChevronRight className="size-5 shrink-0 text-muted-foreground" />
+    </Link>
   )
 }
 
@@ -174,6 +193,7 @@ export function Missions() {
         <div className="mt-2 font-semibold">Weekly missions</div>
         {MISSIONS.filter((m) => m.period === "w" && !String(w?.claimed ?? "").split(",").includes(m.id)).map(row)}
       </Card>
+      <SquadCard />
       <MissionBoard />
     </>
   )

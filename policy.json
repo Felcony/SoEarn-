@@ -1532,6 +1532,8 @@
     "fields": {
       "name": "String",
       "owner": "String",
+      "pic": "String?",
+      "goals": "String?",
       "members": "String",
       "streak": "UInt",
       "lastWeek": "UInt",
@@ -1549,6 +1551,22 @@
     "tier": "durable",
     "fields": {
       "sid": "String"
+    },
+    "rules": {
+      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "sqAct/$userId/w/$week": {
+    "description": "Weekly squad checklist progress for one user. Function only; owner reads.",
+    "tier": "durable",
+    "fields": {
+      "checkin": "UInt",
+      "task": "UInt",
+      "faucet": "UInt",
+      "emos": "UInt"
     },
     "rules": {
       "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
@@ -2391,6 +2409,14 @@
       "squadMax": "UInt?",
       "squadBudget": "UInt?",
       "squadMinPts": "UInt?",
+      "squadGoal": "UInt?",
+      "squadsOn": "Bool?",
+      "squadItem": "UInt?",
+      "sqRwCheckin": "UInt?",
+      "sqRwTask": "UInt?",
+      "sqRwFaucet": "UInt?",
+      "sqRwEmos": "UInt?",
+      "sqRwMission": "UInt?",
       "cbPostPts": "UInt?",
       "cbFollowPts": "UInt?",
       "cbInvitePts": "UInt?",
