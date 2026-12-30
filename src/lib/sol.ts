@@ -2,6 +2,7 @@ import { IN_CHERRY } from "@/lib/cherry-id"
 import { cherrySend } from "@/lib/cherry-wallet"
 import { PublicKey, Transaction, TransactionInstruction, VersionedTransaction } from "@solana/web3.js"
 import { boot, earn } from "@/lib/bounded"
+import { rpc as pubRpc } from "@/lib/rpc"
 
 export const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
 export const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
@@ -16,6 +17,12 @@ export async function rpc<T = any>(method: string, params: unknown[] = []): Prom
   const key = READ.has(method) ? method + JSON.stringify(params) : ""
   const hit = key ? cache.get(key) : undefined
   if (hit && Date.now() - hit.at < 45_000) return hit.v as T
+  // Read lookups try the public RPCs from the phone first and only ask the SoEarn server when they fail (src/lib/rpc.ts does exactly that).
+  if (READ.has(method)) {
+    const v = await pubRpc<T>(method, params)
+    if (key) cache.set(key, { at: Date.now(), v })
+    return v
+  }
   const r = await earn<{ result: T | null; error?: string }>("rpc", { method, params })
   if (!r.ok) throw new Error(r.error || "Solana network is busy. Try again.")
   if (r.error) throw new Error(r.error)

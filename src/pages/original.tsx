@@ -34,8 +34,18 @@ export function OriginalRewards() {
   const [i, setI] = useState<Info | null>(null)
   const [adult, setAdult] = useState(false)
   const [busy, setBusy] = useState(false)
-  const load = async () => { const r: any = await run("ocCheck", {}, { quiet: true } as any); if (r && typeof r === "object" && "joined" in r) setI(r as Info) }
-  useEffect(() => { if (uid) { void run("ocAuto", {}, { quiet: true }); void load() } }, [uid]) // eslint-disable-line react-hooks/exhaustive-deps
+  const load = async (): Promise<any> => { const r: any = await run("ocCheck", {}, { quiet: true } as any); if (r && typeof r === "object" && "joined" in r) setI(r as Info); return r }
+  useEffect(() => {
+    if (!uid) return
+    void (async () => {
+      const r = await load()
+      // Settle last week only when it is not settled yet, in as many steps as it needs.
+      if (r && "joined" in r && r.settled === false) {
+        for (let n = 0; n < 4; n++) { const x: any = await run("ocAuto", {}, { quiet: true }); if (!x?.more) break }
+        await load()
+      }
+    })()
+  }, [uid]) // eslint-disable-line react-hooks/exhaustive-deps
   const go = async (a: string, d: Record<string, unknown>) => { setBusy(true); await run(a, d); setBusy(false); refresh(); await load() }
   const now = Math.floor(Date.now() / 1000)
   if (!i) return <Card className="text-sm text-muted-foreground">Loading…</Card>

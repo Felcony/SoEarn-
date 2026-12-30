@@ -174,18 +174,38 @@ function requestId(): string {
 /** One server action. Every balance change is decided by the server. */
 export async function earn<T = Record<string, unknown>>(action: string, data: Record<string, unknown> = {}): Promise<Res<T>> {
   const sdk = await boot()
+  // ONE request id for the whole call: the server applies it at most once. Only the idempotency header changes, and only when
+  // the server asked for a retry (a version conflict) or said the header was already used.
   const id = requestId()
-  for (let attempt = 0; attempt < 4; attempt++) {
+  let header = 0, replayed = false, waits = 0
+  for (let attempt = 0; attempt < 5; attempt++) {
     try {
-      // The same request id on a retry means the server applies it at most once.
-      const res = (await sdk.functions.invoke("earn", { action, data, requestId: id }, { headers: { "Idempotency-Key": `earn:${id}` } } as never)) as Res<T>
-      if (res?.retry && attempt < 3) {
+      const res = (await sdk.functions.invoke("earn", { action, data, requestId: id }, { headers: { "Idempotency-Key": `earn:${id}:${header}` } } as never)) as Res<T>
+      if (res?.retry && attempt < 4) {
+        header++
         await new Promise((r) => setTimeout(r, 250 * (attempt + 1)))
         continue
       }
       return res
     } catch (error) {
-      if (attempt === 3) return { ok: false, error: refusalMessage(error) } as Res<T>
+      const e = error as { status?: number; code?: string; body?: { code?: string } }
+      const code = String(e?.code ?? e?.body?.code ?? ""), status = Number(e?.status ?? 0)
+      // Wrong credentials, no credit, forbidden, rate limited: repeating cannot help.
+      if ([401, 402, 403, 429].includes(status)) return { ok: false, error: refusalMessage(error) } as Res<T>
+      if (code === "invocation_replayed") {
+        // This header was used before. Send the same request once more under a new header; the server answers "Already done." if it applied.
+        if (replayed) return { ok: false, error: refusalMessage(error) } as Res<T>
+        replayed = true; header++
+        continue
+      }
+      if (code === "invocation_in_progress") {
+        // The first copy is still running: wait and ask again with the same header.
+        if (++waits > 4) return { ok: false, error: "That is still being processed. Check again in a moment." } as Res<T>
+        await new Promise((r) => setTimeout(r, 800 * waits))
+        continue
+      }
+      // Network, timeout or server error: the same header, so it can never apply twice.
+      if (attempt === 4) return { ok: false, error: refusalMessage(error) } as Res<T>
       await new Promise((r) => setTimeout(r, 400 * (attempt + 1)))
     }
   }

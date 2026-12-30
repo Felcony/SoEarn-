@@ -84,10 +84,7 @@ export function Wallet() {
   const [polls, setPolls] = useState(0)
   async function syncNow(): Promise<boolean> {
     if (!cfg.treasury) return false
-    const { PublicKey } = await import("@solana/web3.js")
-    const T = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"), A = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"), M = new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v")
-    const ata = PublicKey.findProgramAddressSync([new PublicKey(cfg.treasury).toBuffer(), T.toBuffer(), M.toBuffer()], A)[0].toBase58()
-    const r = await run<{ credited: number }>("syncDeposits", { ata }, { quiet: true })
+    const r = await run<{ credited: number }>("syncDeposits", {}, { quiet: true })
     if (r.ok && r.credited > 0) { toast.success((r as any).message || "Deposit received."); setDep(false); setDepAmt(""); try { localStorage.removeItem("soearn_dep_sig") } catch { /* ignore */ } setSig(""); refresh(); return true }
     return false
   }
@@ -95,8 +92,20 @@ export function Wallet() {
     if (!dep || !cfg.treasury) return
     let alive = true, n = 0
     if (!inCherry) run<{ tag: number; treasury: string; wallets: string[] }>("depositQuote", { amount: 1 }, { quiet: true }).then((r) => { if (alive && r.ok) setQuote({ tag: r.tag, treasury: r.treasury, wallets: r.wallets }) })
-    const t = setInterval(() => { if (++n > 60) { clearInterval(t); return }; setPolls(n); void syncNow() }, 8000)
-    return () => { alive = false; clearInterval(t) }
+    // One check when the sheet opens, then 15 s, 30 s, 60 s, then every 60 s for up to 15 minutes, and only while the page is visible.
+    const delays = [15_000, 30_000, 60_000]
+    let elapsed = 0, timer: ReturnType<typeof setTimeout> | undefined
+    const tick = () => {
+      if (!alive) return
+      if (document.visibilityState === "visible") { setPolls(++n); void syncNow() }
+      const wait = delays[n - 1] ?? 60_000
+      elapsed += wait
+      if (elapsed <= 15 * 60_000) timer = setTimeout(tick, wait)
+    }
+    setPolls(++n)
+    void syncNow()
+    timer = setTimeout(tick, delays[0])
+    return () => { alive = false; if (timer) clearTimeout(timer) }
   }, [dep]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (dep && address && (inCherry || !email)) void loadBal() }, [dep, address]) // eslint-disable-line react-hooks/exhaustive-deps
   const [wb, setWb] = useState<{ usdc: number; sol: number } | null>(null)
@@ -120,10 +129,7 @@ export function Wallet() {
     if (!cfg.treasury || !cfg.deposits) return
     void (async () => {
       try {
-        const { PublicKey } = await import("@solana/web3.js")
-        const T = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"), A = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"), M = new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v")
-        const ata = PublicKey.findProgramAddressSync([new PublicKey(cfg.treasury).toBuffer(), T.toBuffer(), M.toBuffer()], A)[0].toBase58()
-        const r = await run<{ credited: number }>("syncDeposits", { ata }, { quiet: true })
+        const r = await run<{ credited: number }>("syncDeposits", {}, { quiet: true })
         if (r.ok && r.credited > 0) { if ((r as any).message) toast.success((r as any).message); refresh() }
       } catch { /* ignore */ }
     })()
@@ -203,12 +209,12 @@ export function Wallet() {
               <div className="text-xs text-muted-foreground">Send USDC on Solana to the SoEarn treasury. It is credited to you automatically, usually within a minute.</div>
               <div className="break-all font-mono text-xs">{cfg.treasury}</div>
               <Button size="sm" variant="outline" type="button" onClick={() => { navigator.clipboard?.writeText(cfg.treasury).then(() => toast.success("Treasury address copied"), () => toast.error("Could not copy")) }}>Copy treasury address</Button>
-              {quote?.wallets.length ? <div className="rounded-lg bg-primary/10 p-2 text-xs">Deposits from <span className="font-mono">{quote.wallets[0].slice(0, 4)}…{quote.wallets[0].slice(-4)}</span> are recognised as yours. Send any amount from that wallet.</div> : <>
-                <div className="text-xs text-muted-foreground">First deposit: SoEarn recognises you by a small code in the amount. Enter how many dollars you will send, then send exactly the amount shown.</div>
+              <>
+                <div className="text-xs text-muted-foreground">SoEarn recognises each deposit by a small code in the amount. Enter how many dollars you will send, then send exactly the amount shown. A deposit sent without the code stays unmatched until support credits it.</div>
                 <Input value={depAmt} onChange={(e) => setDepAmt(e.target.value.replace(/[^0-9]/g, ""))} inputMode="numeric" placeholder={`Whole dollars (min ${Math.ceil((cfg.minDeposit ?? 1e6) / 1e6)})`} aria-label="Dollars to deposit" />
                 {quote && Number(depAmt) >= Math.ceil((cfg.minDeposit ?? 1e6) / 1e6) && <div className="flex flex-col gap-2 rounded-lg bg-background p-3"><div className="text-xs text-muted-foreground">Send exactly</div><div className="text-2xl font-bold tabular-nums text-primary">{((Number(depAmt) * 1e6 + quote.tag) / 1e6).toFixed(6)} USDC</div><Button size="sm" variant="outline" type="button" onClick={() => { navigator.clipboard?.writeText(((Number(depAmt) * 1e6 + quote.tag) / 1e6).toFixed(6)).then(() => toast.success("Amount copied"), () => toast.error("Could not copy")) }}>Copy amount</Button><div className="text-xs text-muted-foreground">A different amount cannot be matched to you. If that happens, contact support with your transaction.</div></div>}
-              </>}
-              <div className="text-xs text-muted-foreground">{polls ? "Watching for your payment…" : "Checking for payments every few seconds while this is open."}</div>
+              </>
+              <div className="text-xs text-muted-foreground">{polls ? "Watching for your payment…" : "Checking for payments automatically while this is open."}</div>
               <Button size="sm" variant="outline" type="button" onClick={() => { void syncNow().then(() => toast("Checked. Nothing new yet.")) }}>Check now</Button>
             </div>}
             {address && !email && <details className="rounded-xl bg-secondary/40 p-3 text-sm"><summary className="cursor-pointer font-medium">{inCherry ? "Pay from your Cherry wallet" : "Or pay from your SoEarn wallet"}</summary><div className="mt-3 flex flex-col gap-3">

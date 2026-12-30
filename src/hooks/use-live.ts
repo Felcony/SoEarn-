@@ -99,21 +99,40 @@ export function useLive<T = unknown>(path: string | null | undefined, options?: 
       const c = fromCache(key)
       return c.data !== undefined ? c : { data: seen === key ? previous.data : undefined, loading: true, error: null }
     })
-    const fail = (error: unknown) => {
-      if (active) setResult((previous) => ({ ...previous, loading: false, error: error instanceof Error ? error : new Error(String(error)) }))
-    }
-    // Safety net: some webviews (Cherry) never deliver the live feed. If nothing arrives, read the data directly and keep refreshing it.
+    // Safety net: some webviews (Cherry) never deliver the live feed. If nothing arrives, read the data directly,
+    // then keep reading only while the SDK has no open socket and the tab is visible: 30 s, 60 s, 120 s, then every 5 minutes.
     let delivered = false
     let poll: ReturnType<typeof setTimeout> | undefined
+    const readOnce = async (): Promise<any> => {
+      const sdk: any = await boot()
+      const r: any = await sdk.get(path, { ...(optionsKey ? JSON.parse(optionsKey) : {}) })
+      const data = Array.isArray(r) ? r : Array.isArray(r?.data) ? r.data : r?.data ?? r
+      if (active && !delivered && data !== undefined) { cache.set(key, data); persist(); setResult({ data: data as T, loading: false, error: null }) }
+      return sdk
+    }
+    const fail = (error: unknown) => {
+      if (active) setResult((previous) => ({ ...previous, loading: false, error: error instanceof Error ? error : new Error(String(error)) }))
+      // An error with a code (for example subscription_limit) will not fix itself: one read, then stop.
+      if (active && !delivered && (error as any)?.code) {
+        if (poll) clearTimeout(poll)
+        poll = undefined
+        stopped = true
+        void readOnce().catch(() => {})
+      }
+    }
+    let stopped = false
+    let step = 0
+    const DELAYS = [30_000, 60_000, 120_000]
     const direct = async () => {
-      if (!active || delivered) return
-      try {
-        const sdk = await boot()
-        const r: any = await (sdk as any).get(path, { ...(optionsKey ? JSON.parse(optionsKey) : {}) })
-        const data = Array.isArray(r) ? r : Array.isArray(r?.data) ? r.data : r?.data ?? r
-        if (active && !delivered && data !== undefined) { cache.set(key, data); persist(); setResult({ data: data as T, loading: false, error: null }) }
-      } catch { /* try again below */ }
-      if (active && !delivered) poll = setTimeout(direct, 15_000)
+      if (!active || delivered || stopped) return
+      const first = step === 0
+      let sdk: any = null
+      if (first || document.visibilityState === "visible") {
+        try { sdk = first ? await readOnce() : await boot() } catch { /* try again below */ }
+        if (!first && sdk && !sdk.hasActiveConnection?.()) { try { await readOnce() } catch { /* try again below */ } }
+      }
+      if (active && !delivered && !stopped) poll = setTimeout(direct, DELAYS[step] ?? 300_000)
+      step++
     }
     poll = setTimeout(direct, 6000)
     boot()

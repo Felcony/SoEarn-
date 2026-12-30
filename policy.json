@@ -299,7 +299,7 @@
       "at": "UInt"
     },
     "rules": {
-      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "read": "(@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)) || (@user.id != null && @origin.kind == 'function' && @origin.module == 'earn')",
       "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
@@ -703,7 +703,7 @@
       "at": "UInt"
     },
     "rules": {
-      "read": "false",
+      "read": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "delete": "false"
@@ -1216,7 +1216,7 @@
       "version": "UInt"
     },
     "rules": {
-      "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "read": "(@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)) || (@user.id != null && @origin.kind == 'function' && @origin.module == 'earn')",
       "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == 1",
       "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.version == @data.version + 1",
       "delete": "false"
@@ -1262,7 +1262,7 @@
       "paid": "UInt"
     },
     "rules": {
-      "read": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "read": "@user.id != null",
       "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "delete": "false"
@@ -1570,6 +1570,20 @@
     },
     "rules": {
       "read": "@user.id != null && (@user.id == $userId || get(/guestLinks/@user.id).uid == $userId)",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
+    }
+  },
+  "solPrice/$id": {
+    "description": "The latest SOL price read from the oracle, kept for 30 seconds. Function only.",
+    "tier": "durable",
+    "fields": {
+      "price": "UInt",
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
@@ -2077,7 +2091,7 @@
       "updatedAt": "UInt"
     },
     "rules": {
-      "read": "@user.id != null && @user.id == @const.ADMIN",
+      "read": "@user.id != null && ((@user.id == @const.ADMIN) || (@origin.kind == 'function' && @origin.module == 'earn'))",
       "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "delete": "false"
@@ -2188,7 +2202,7 @@
     "rules": {
       "read": "@user.id != null",
       "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
-      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.creatorId == @data.creatorId && @newData.stake == @data.stake && (@data.status == 'open' || @data.status == 'live')",
       "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
     }
   },
@@ -2209,6 +2223,19 @@
   },
   "duelSettled/$id": {
     "description": "Created once when a duel is settled, so it can never pay twice.",
+    "tier": "durable",
+    "fields": {
+      "at": "UInt"
+    },
+    "rules": {
+      "read": "@user.id != null",
+      "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
+      "delete": "false"
+    }
+  },
+  "duelTaken/$id": {
+    "description": "Created once when an open duel is accepted, cancelled, expired or removed, so only one of those can ever happen.",
     "tier": "durable",
     "fields": {
       "at": "UInt"
@@ -2355,7 +2382,7 @@
       "by": "String"
     },
     "rules": {
-      "read": "@user.id != null && ((@user.id == $userId || get(/guestLinks/@user.id).uid == $userId) || @user.id == @const.ADMIN)",
+      "read": "@user.id != null && ((@user.id == $userId || get(/guestLinks/@user.id).uid == $userId) || (@user.id == @const.ADMIN) || (@origin.kind == 'function' && @origin.module == 'earn'))",
       "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
       "delete": "false"
@@ -2495,7 +2522,7 @@
     "rules": {
       "read": "true",
       "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
-      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
       "delete": "false"
     }
   },
@@ -2534,7 +2561,7 @@
     "rules": {
       "read": "true",
       "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
-      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn' && @newData.uid == @data.uid",
       "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
     }
   },
@@ -2548,7 +2575,7 @@
     "rules": {
       "read": "true",
       "create": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
-      "update": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'",
+      "update": "false",
       "delete": "@user.id != null && @origin.kind == 'function' && @origin.module == 'earn'"
     }
   },

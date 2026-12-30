@@ -238,9 +238,6 @@ function SkrWallet() {
   const { run } = useApp()
   const [st, setSt] = useState<{ address: string; sol: number; skr: number; tokens: { mint: string; amount: number; decimals: number }[] } | null>(null)
   const [to, setTo] = useState("")
-  const [ex, setEx] = useState<{ secret: string } | null>(null)
-  const [exAsk, setExAsk] = useState(false)
-  const [exText, setExText] = useState("")
   const load = async () => { const r: any = await run("adminSkrStatus", {}, { quiet: true }); if (r?.address) setSt({ address: r.address, sol: r.sol, skr: r.skr, tokens: r.tokens ?? [] }) }
   useEffect(() => { void load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   return (
@@ -257,17 +254,6 @@ function SkrWallet() {
         <Input value={to} onChange={(e) => setTo(e.target.value)} placeholder="Your wallet address (to receive fees, or for a test)" aria-label="Destination address" />
         <Button size="sm" disabled={!to.trim() || st.sol < 11_000_000} onClick={async () => { await run("adminSendSol", { address: to.trim() }); void load() }}>Send SOL (keeps 0.01 for fees)</Button>
         <Button size="sm" variant="outline" disabled={!to.trim()} onClick={() => run("adminSkrTest", { address: to.trim(), amount: 10000 })}>Send test (0.01 SKR)</Button>
-        <div className="mt-2 flex flex-col gap-2 rounded-xl border border-destructive/40 p-3">
-          <div className="text-sm font-semibold">Export this wallet</div>
-          <div className="text-xs text-muted-foreground">Shows the private key so you can import the wallet into Phantom or Solflare. Anyone with the key controls everything in it, and SoEarn pays claims from it. Never share it.</div>
-          {ex ? <>
-            <div className="break-all rounded-xl bg-secondary/60 p-3 font-mono text-xs">{ex.secret}</div>
-            <div className="flex gap-2"><Button size="xs" variant="outline" onClick={() => void navigator.clipboard?.writeText(ex.secret)}>Copy key</Button><Button size="xs" onClick={() => { setEx(null); setExAsk(false); setExText("") }}>Hide</Button></div>
-          </> : exAsk ? <>
-            <Input value={exText} onChange={(e) => setExText(e.target.value)} placeholder="Type EXPORT to confirm" aria-label="Type EXPORT" />
-            <Button size="sm" variant="destructive" disabled={exText !== "EXPORT"} onClick={async () => { const r: any = await run("adminWalletExport", { confirm: exText }); if (r?.secret) setEx({ secret: r.secret }) }}>Show private key</Button>
-          </> : <Button size="sm" variant="outline" onClick={() => setExAsk(true)}>Export wallet</Button>}
-        </div>
       </> : <div className="text-sm text-muted-foreground">Loading…</div>}
     </Card>
   )

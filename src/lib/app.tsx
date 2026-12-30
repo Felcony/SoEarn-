@@ -127,8 +127,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     uid, address: (inCherry ? cherryPayer(cherryApp as any) : null) ?? (user as any)?.address ?? null, email: (user as any)?.email ?? null, loading: loading || (!!uid && pl), profile: profile ?? (uid && !pl ? null : undefined),
     wallet: wallet ?? undefined, cfg: meta.cfg, admin: meta.admin, suspended: meta.suspended, run, refresh, inCherry, cherryErr,
   }), [uid, user, loading, pl, profile, wallet, meta, run, refresh])
-  const { data: verifiedAll } = useLive<any[]>("users", { filter: { verified: true }, limit: 300 })
-  const { data: emosAll } = useLive<any[]>("emosBoard", { limit: 500 })
-  const feeds = useMemo(() => ({ verified: verifiedAll, emos: emosAll }), [verifiedAll, emosAll])
+  // The two big badge lists are opened only while something that shows a badge, or the feed, is on screen.
+  const [feedsOn, setFeedsOn] = useState(false)
+  const feedUsers = useRef(0)
+  const want = useCallback(() => { feedUsers.current++; setFeedsOn(true); return () => { feedUsers.current--; if (feedUsers.current <= 0) setFeedsOn(false) } }, [])
+  const { data: verifiedAll } = useLive<any[]>(feedsOn ? "users" : null, { filter: { verified: true }, limit: 300 })
+  const { data: emosAll } = useLive<any[]>(feedsOn ? "emosBoard" : null, { limit: 500 })
+  const feeds = useMemo(() => ({ verified: verifiedAll, emos: emosAll, want }), [verifiedAll, emosAll, want])
   return <AppCtx.Provider value={value}><SharedFeeds.Provider value={feeds}>{children}</SharedFeeds.Provider></AppCtx.Provider>
 }

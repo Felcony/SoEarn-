@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react"
 import { useSharedFeeds } from "@/lib/shared-feeds"
 import { ReceiptCard } from "@/components/tx-receipt"
 import { Bookmark, Heart, MoreVertical, Pin, Pencil, MessageCircle, Eye, Trash2, Flag, ImagePlus, Plus, X, ArrowLeft, Share2, BarChart3, Repeat2 } from "lucide-react"
@@ -235,6 +235,21 @@ function RepostButton({ post, pid }: { post: Post; pid: string }) {
   )
 }
 
+/** Pinned post ids, read once by the feed and shared with every card. */
+const PinCtx = createContext<string[]>([])
+/** True while the element is within about two screens of the viewport. Cards subscribe to their own documents only then. */
+function useNear(ref: React.RefObject<HTMLElement | null>): boolean {
+  const [near, setNear] = useState(false)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const io = new IntersectionObserver(([e]) => setNear(e.isIntersecting), { rootMargin: "900px 0px" })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [ref])
+  return near
+}
+
 export function PostCard({ post, onComment }: { post: Post; onComment: (p: Post) => void }) {
   const { uid, run } = useApp()
   const isRp = !!post.quoteOf && !post.text
@@ -264,10 +279,13 @@ function PostCardBase({ post, onComment }: { post: Post; onComment: (p: Post) =>
   const pinnedMine = (profile as any)?.pinnedPost === (post._key ?? post.id)
   const pid = rid(post)
   const ref = useRef<HTMLDivElement>(null)
-  const { data: liked } = useLive<object | null>(uid ? `postLikes/${pid}/by/${uid}` : null)
-  const { data: saved } = useLive<object | null>(uid ? `bookmarks/${uid}/list/${pid}` : null)
-  const { data: author } = useLive<{ verified?: boolean; badge?: string; badgeUntil?: number; avatar?: string; level?: number }>(`users/${post.authorId}`)
-  const { data: following } = useLive<object | null>(uid && post.authorId !== uid ? `follows/${uid}/list/${post.authorId}` : null)
+  const near = useNear(ref)
+  const { data: liked } = useLive<object | null>(near && uid ? `postLikes/${pid}/by/${uid}` : null)
+  const { data: saved } = useLive<object | null>(near && uid ? `bookmarks/${uid}/list/${pid}` : null)
+  const { data: author } = useLive<{ verified?: boolean; badge?: string; badgeUntil?: number; avatar?: string; level?: number }>(near ? `users/${post.authorId}` : null)
+  const { data: following } = useLive<object | null>(near && uid && post.authorId !== uid ? `follows/${uid}/list/${post.authorId}` : null)
+  // Like, save and follow are toggles: until the card knows the real state, a tap does nothing instead of flipping the wrong way.
+  const likeKnown = !uid || liked !== undefined, saveKnown = !uid || saved !== undefined, followKnown = !uid || following !== undefined
   useEffect(() => {
     if (!uid || !ref.current) return
     let timer: ReturnType<typeof setTimeout>
@@ -282,7 +300,7 @@ function PostCardBase({ post, onComment }: { post: Post; onComment: (p: Post) =>
   const [unlocked, setUnlocked] = useState("")
   const [ubusy, setUbusy] = useState(false)
   const [swapTok, setSwapTok] = useState<Tok | null>(null)
-  const { data: myUnlock } = useLive<any>(gm && uid ? `unlocks/${uid}/list/${pid}` : null)
+  const { data: myUnlock } = useLive<any>(near && gm && uid ? `unlocks/${uid}/list/${pid}` : null)
   useEffect(() => {
     if (!gm || unlocked || !(myUnlock || post.authorId === uid)) return
     void (async () => { const r: any = await earn("unlockPost", { postId: pid }); if (r?.ok !== false && r?.text) setUnlocked(r.text) })()
@@ -303,8 +321,7 @@ function PostCardBase({ post, onComment }: { post: Post; onComment: (p: Post) =>
     toast.error(msg)
   }
   const mine = post.authorId === uid
-  const { data: pinCfg } = useLive<{ ids?: string }>("config/pinned")
-  const pinIds = (pinCfg?.ids ?? "").split(",").filter(Boolean)
+  const pinIds = useContext(PinCtx)
   const isPinned = pinIds.includes(pid)
   return (
     <div ref={ref} className="border-b">
@@ -320,7 +337,7 @@ function PostCardBase({ post, onComment }: { post: Post; onComment: (p: Post) =>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
               <span>{ago(post.createdAt)}{(post as any).editedAt ? " · edited" : ""}</span>
               <span className="inline-flex items-center gap-1.5 rounded-md bg-secondary px-1.5 py-0.5 text-xs font-semibold"><RankBadge level={author?.level ?? 1} size={16} />Lv {author?.level ?? 1}</span>
-              {!mine && !following && <button className="rounded-full border px-3 py-0.5 text-xs font-semibold" onClick={() => { learn("follow", post); run("follow", { userId: post.authorId }, { quiet: true }) }}>Follow</button>}
+              {!mine && !following && <button className="rounded-full border px-3 py-0.5 text-xs font-semibold" onClick={() => { if (!followKnown) return; learn("follow", post); run("follow", { userId: post.authorId }, { quiet: true }) }}>Follow</button>}
             </div>
           </div>
           <Button variant="ghost" size="icon-sm" aria-label="More options" onClick={() => { setDelArm(false); setMenu(true) }}><MoreVertical /></Button>
@@ -356,14 +373,14 @@ function PostCardBase({ post, onComment }: { post: Post; onComment: (p: Post) =>
           </SheetContent>
         </Sheet>
         <div className="-mx-3 flex items-center justify-between text-sm text-muted-foreground">
-          <button className={cn("flex min-h-11 items-center gap-2 rounded-full px-3 hover:bg-secondary", liked && "text-pink-400")} onClick={() => { if (!liked) { learn("like", post); markActed(pid) } run("like", { postId: pid }, { quiet: true }) }} aria-label="Like"><Heart className={cn("size-6", liked && "fill-current")} />{post.likes}</button>
+          <button className={cn("flex min-h-11 items-center gap-2 rounded-full px-3 hover:bg-secondary", liked && "text-pink-400")} onClick={() => { if (!likeKnown) return; if (!liked) { learn("like", post); markActed(pid) } run("like", { postId: pid }, { quiet: true }) }} aria-label="Like"><Heart className={cn("size-6", liked && "fill-current")} />{post.likes}</button>
           <button className="flex min-h-11 items-center gap-2 rounded-full px-3 hover:bg-secondary" onClick={() => onComment(post)} aria-label="Comments"><MessageCircle className="size-6" />{post.comments}</button>
           {!gm && <RepostButton post={post} pid={pid} />}
           <span className="flex min-h-11 items-center gap-2 px-3"><Eye className="size-6" />{post.views}</span>
           <TipButton userId={post.authorId} name={post.authorName} compact />
           <LaunchButton post={post} />
           <button className="flex min-h-11 items-center rounded-full px-3 hover:bg-secondary" onClick={() => sharePost(pid, post.text)} aria-label="Share"><Share2 className="size-6" /></button>
-          <button className={cn("flex min-h-11 items-center rounded-full px-3 hover:bg-secondary", saved && "text-primary")} onClick={() => { if (!saved) { learn("save", post); markActed(pid) } run("bookmark", { postId: pid }, { quiet: true }) }} aria-label="Save"><Bookmark className={cn("size-6", saved && "fill-current")} /></button>
+          <button className={cn("flex min-h-11 items-center rounded-full px-3 hover:bg-secondary", saved && "text-primary")} onClick={() => { if (!saveKnown) return; if (!saved) { learn("save", post); markActed(pid) } run("bookmark", { postId: pid }, { quiet: true }) }} aria-label="Save"><Bookmark className={cn("size-6", saved && "fill-current")} /></button>
         </div>
       </div>
     </div>
@@ -572,7 +589,7 @@ export function Feed() {
   // An empty feed right after the app wakes is usually a connection that has not caught up: reconnect once, then twice more if needed.
   const retries = useRef(0)
   useEffect(() => {
-    if (loading || (posts && posts.length) || retries.current >= 20) return
+    if (loading || (posts && posts.length) || retries.current >= 2) return
     const t = setTimeout(() => { retries.current++; rewake() }, retries.current < 3 ? 3000 : 6000)
     return () => clearTimeout(t)
   }, [loading, posts])
@@ -592,7 +609,7 @@ export function Feed() {
   const verified = useMemo(() => new Map((vu ?? []).map((u) => [rid(u), u])), [vu])
   const { data: pin } = useLive<{ ids?: string }>("config/pinned")
   const pinned = useMemo(() => new Set((pin?.ids ?? "").split(",").filter(Boolean)), [pin])
-  const pinIds = [...pinned]
+  const pinIds = useMemo(() => [...pinned], [pinned])
   const { data: pp0 } = useLive<Post | null>(pinIds[0] ? `posts/${pinIds[0]}` : null)
   const { data: pp1 } = useLive<Post | null>(pinIds[1] ? `posts/${pinIds[1]}` : null)
   const { data: pp2 } = useLive<Post | null>(pinIds[2] ? `posts/${pinIds[2]}` : null)
@@ -706,7 +723,7 @@ export function Feed() {
       {loading && <Skeleton rows={2} />}
       {!loading && !list.length && <Empty title={tab === "following" ? "Nothing from people you follow" : "No posts yet"} hint={tab === "following" ? "Follow people to see their posts here." : "Tap + to publish the first post."} />}
       {!loading && !list.length && tab !== "following" && <button onClick={() => { retries.current = 0; rewake() }} className="mt-2 w-full rounded-full bg-secondary py-3 text-sm font-semibold">Tap to reload</button>}
-      {list.map((p) => <PostCard key={rid(p)} post={p} onComment={setCpost} />)}
+      <PinCtx.Provider value={pinIds}>{list.map((p) => <PostCard key={rid(p)} post={p} onComment={setCpost} />)}</PinCtx.Provider>
       {(posts?.length ?? 0) >= lim && lim < 1000 && <div ref={moreRef} className="py-4 text-center text-xs text-muted-foreground">{posts0 ? "Loading older posts…" : "Loading…"}</div>}
       <button onClick={() => setOpen(true)} aria-label="New post" className="fixed bottom-24 right-4 z-30 flex size-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg md:bottom-8 md:right-8"><Plus className="size-7" /></button>
       <Sheet open={open} onOpenChange={setOpen}>

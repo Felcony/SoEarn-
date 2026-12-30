@@ -55,18 +55,15 @@ function HolderCard({ uid: creator, name }: { uid: string; name: string }) {
   const { data: ls } = useLive<any[]>(creator ? "launches" : null, { filter: { uid: creator }, limit: 1 })
   const tok = ls?.[0]
   const [hold, setHold] = useState<number | null>(null)
-  const [top, setTop] = useState<{ name: string; amount: number }[] | null>(null)
   useEffect(() => {
     if (!tok?.mint || !uid) return
     cached(`hs_${tok.mint}`, () => earn<any>("holderStatus", { mint: tok.mint })).then((r: any) => setHold(Number(r?.hold ?? 0))).catch(() => {})
-    cached(`th_${tok.mint}`, () => earn<any>("tokenHolders", { mint: tok.mint })).then((r: any) => setTop(r?.holders ?? [])).catch(() => {})
   }, [tok?.mint, uid])
   if (!tok) return null
   return (
     <div className="mx-4 mt-4 flex flex-col gap-2 rounded-2xl border border-primary/40 bg-primary/10 p-4">
       <div className="flex items-center justify-between"><div className="font-semibold">${tok.symbol} · {tok.name}</div>{hold !== null && hold > 0 && <span className="rounded-full bg-primary px-2 py-0.5 text-xs font-bold text-primary-foreground">Holder ✓</span>}</div>
       <div className="text-sm text-muted-foreground">{hold === null ? "Checking your balance…" : hold > 0 ? `You hold ${hold.toLocaleString()} $${tok.symbol}. You can read ${name}'s holders-only posts.` : `Hold $${tok.symbol} to read ${name}'s holders-only posts and get the Holder badge.`}</div>
-      {!!top?.length && <div className="flex flex-col gap-1 text-sm"><div className="text-xs font-semibold text-muted-foreground">Top holders on SoEarn</div>{top.slice(0, 5).map((h, i) => <div key={i} className="flex justify-between"><span>#{i + 1} {h.name}</span><span className="text-muted-foreground">{Math.round(h.amount).toLocaleString()}</span></div>)}</div>}
     </div>
   )
 }
